@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(ellipse at 12% 8%, rgba(232, 189, 152, 0.24) 0%, transparent 48%),
+      radial-gradient(ellipse at 88% 12%, rgba(224, 174, 134, 0.18) 0%, transparent 42%),
+      linear-gradient(180deg, #fcf9f5 0%, #faf5ee 52%, #f6efe6 100%);
+    background-attachment: fixed;
+    color: #2b1b12;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Custom warm scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #f5eee5;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #d8c4ae;
+    border-radius: 999px;
+    border: 2px solid #f5eee5;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #c26733;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card-surface {
+    background: linear-gradient(165deg, #fffefa 0%, #fcf8f2 100%);
+    border: 1px solid #e7dac9;
+    box-shadow: 0 4px 24px -6px rgba(61, 39, 27, 0.07), 0 1px 3px rgba(61, 39, 27, 0.04);
+  }
+
+  .glass-cream {
+    background: rgba(255, 252, 247, 0.84);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(228, 214, 197, 0.75);
+  }
+
+  .text-copper-gradient {
+    background: linear-gradient(135deg, #9d451c 0%, #c86428 55%, #de8e50 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .subtle-grid {
+    background-image: linear-gradient(to right, rgba(168, 130, 102, 0.06) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(168, 130, 102, 0.06) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+}
+
+/* Range slider styling for Scenario Simulator */
+input[type='range'].finsight-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: #eaded0;
+  outline: none;
+}
+
+input[type='range'].finsight-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #d8824b 0%, #a94f22 100%);
+  border: 2.5px solid #fffdfa;
+  box-shadow: 0 2px 8px rgba(136, 60, 25, 0.35);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type='range'].finsight-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+input[type='range'].finsight-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #d8824b 0%, #a94f22 100%);
+  border: 2.5px solid #fffdfa;
+  box-shadow: 0 2px 8px rgba(136, 60, 25, 0.35);
+  cursor: pointer;
+}
+
