@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Building2, Check, ChevronDown, ShieldCheck } from 'lucide-react';
 import { LUXE_EASE } from './MotionPrimitives.jsx';
 
-export function CompanySelector({ companies, selectedCompany, onSelect }) {
+export function CompanySelector({ companies = [], selectedCompany, onSelect }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -16,6 +16,14 @@ export function CompanySelector({ companies, selectedCompany, onSelect }) {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  if (!selectedCompany || companies.length === 0) {
+    return (
+      <div className="rounded-2xl border border-sand bg-ivory-200/70 px-4 py-2.5 text-xs font-semibold text-taupe">
+        No companies available
+      </div>
+    );
+  }
 
   return (
     <div className="relative" ref={containerRef}>
@@ -63,11 +71,11 @@ export function CompanySelector({ companies, selectedCompany, onSelect }) {
           >
             <div className="px-3 py-2 flex items-center justify-between border-b border-ivory-300 mb-1">
               <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-taupe">
-                Demo Portfolio Entities
+                Portfolio Entities ({companies.length})
               </span>
               <ShieldCheck className="h-3.5 w-3.5 text-copper-500" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-72 overflow-y-auto">
               {companies.map((company) => {
                 const isSelected = company.id === selectedCompany.id;
                 return (
@@ -95,9 +103,10 @@ export function CompanySelector({ companies, selectedCompany, onSelect }) {
                         </span>
                       </div>
                       <p className="text-xs text-taupe truncate">
-                        {company.sector} · Rev {company.kpis.revenue.prefix}
-                        {company.kpis.revenue.value}
-                        {company.kpis.revenue.suffix}
+                        {company.sector} ·{' '}
+                        {company.hasFinancials
+                          ? `Rev ${company.kpis.revenue.prefix}${company.kpis.revenue.value}${company.kpis.revenue.suffix}`
+                          : 'No FY data'}
                       </p>
                     </div>
                     {isSelected && (

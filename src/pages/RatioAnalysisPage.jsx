@@ -14,6 +14,29 @@ const CATEGORIES = [
 
 export function RatioAnalysisPage({ companies, selectedCompany, onSelectCompany }) {
   const [category, setCategory] = useState('liquidity');
+
+  if (!selectedCompany || !selectedCompany.hasFinancials) {
+    return (
+      <div className="space-y-6">
+        {companies.length > 0 && selectedCompany && (
+          <div className="flex justify-end">
+            <CompanySelector
+              companies={companies}
+              selectedCompany={selectedCompany}
+              onSelect={onSelectCompany}
+            />
+          </div>
+        )}
+        <div className="rounded-3xl card-surface p-10 text-center space-y-2">
+          <h3 className="text-base font-bold text-espresso">No ratio data available yet</h3>
+          <p className="text-sm text-taupe">
+            Add at least one financial year record to automatically calculate liquidity, solvency, profitability, and efficiency ratios.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const items = selectedCompany.ratios[category] || [];
 
   const statusBadge = (status) => {

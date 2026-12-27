@@ -14,6 +14,28 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
   const [marginShift, setMarginShift] = useState(0); // -5% to +5%
   const [rateShock, setRateShock] = useState(0); // 0 to +300 bps
 
+  if (!selectedCompany || !selectedCompany.hasFinancials) {
+    return (
+      <div className="space-y-6">
+        {companies.length > 0 && selectedCompany && (
+          <div className="flex justify-end">
+            <CompanySelector
+              companies={companies}
+              selectedCompany={selectedCompany}
+              onSelect={onSelectCompany}
+            />
+          </div>
+        )}
+        <div className="rounded-3xl card-surface p-10 text-center space-y-2">
+          <h3 className="text-base font-bold text-espresso">Scenario Simulator requires financial data</h3>
+          <p className="text-sm text-taupe">
+            Select a company with at least one financial year recorded to run interactive stress tests.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const baseRev = selectedCompany.kpis.revenue.value;
   const baseProfit = selectedCompany.kpis.netProfit.value;
   const baseMargin = (baseProfit / baseRev) * 100;

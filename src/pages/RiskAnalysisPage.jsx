@@ -11,6 +11,28 @@ import {
 } from '../components/common/MotionPrimitives.jsx';
 
 export function RiskAnalysisPage({ companies, selectedCompany, onSelectCompany }) {
+  if (!selectedCompany || !selectedCompany.hasFinancials) {
+    return (
+      <div className="space-y-6">
+        {companies.length > 0 && selectedCompany && (
+          <div className="flex justify-end">
+            <CompanySelector
+              companies={companies}
+              selectedCompany={selectedCompany}
+              onSelect={onSelectCompany}
+            />
+          </div>
+        )}
+        <div className="rounded-3xl card-surface p-10 text-center space-y-2">
+          <h3 className="text-base font-bold text-espresso">No credit risk score available yet</h3>
+          <p className="text-sm text-taupe">
+            Add annual financial data for this company to generate its composite health score, Altman Z-Score, and risk factor breakdown.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const levelStyle = (level) => {
     if (level === 'Low') return 'bg-sage-soft text-sage border-sage-border';
     if (level === 'Elevated') return 'bg-terracotta-soft text-terracotta border-terracotta-border';

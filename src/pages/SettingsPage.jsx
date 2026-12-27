@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Settings2 } from 'lucide-react';
+import { Check, RotateCcw, Settings2 } from 'lucide-react';
 import { DemoDataBadge } from '../components/common/DemoDataBadge.jsx';
 import { ActionButton, LUXE_EASE } from '../components/common/MotionPrimitives.jsx';
 
-export function SettingsPage() {
+export function SettingsPage({ onResetDemo }) {
   const [currency, setCurrency] = useState('INR (₹ Cr)');
   const [compactNumbers, setCompactNumbers] = useState(true);
   const [covenantAlerts, setCovenantAlerts] = useState(true);
@@ -101,16 +101,28 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="pt-4 border-t border-ivory-300 flex items-center justify-between gap-3">
-          <span className="text-xs text-sage font-semibold">
-            {saved ? (
-              <span className="inline-flex items-center gap-1">
-                <Check className="h-3.5 w-3.5" /> Preferences updated locally
-              </span>
-            ) : (
-              ''
+        <div className="pt-4 border-t border-ivory-300 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {onResetDemo && (
+              <ActionButton
+                variant="secondary"
+                onClick={onResetDemo}
+                className="text-xs py-2 px-3.5"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Sample Data
+              </ActionButton>
             )}
-          </span>
+            <span className="text-xs text-sage font-semibold">
+              {saved ? (
+                <span className="inline-flex items-center gap-1">
+                  <Check className="h-3.5 w-3.5" /> Preferences updated locally
+                </span>
+              ) : (
+                ''
+              )}
+            </span>
+          </div>
           <ActionButton onClick={handleSave}>Save Preferences</ActionButton>
         </div>
       </motion.div>
