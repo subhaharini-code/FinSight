@@ -197,6 +197,69 @@ export function OverviewPage({
             </StaggerItem>
           </StaggerGrid>
 
+          {/* Phase 3 Three-Statement Pulse Strip (Revenue, EBITDA, EBIT, Net Profit, Total Assets, Total Debt, OCF) */}
+          {selectedCompany.statementSummary && (
+            <motion.section
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, delay: 0.14, ease: LUXE_EASE }}
+              className="rounded-2xl card-surface p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-copper-500 animate-pulse" />
+                  <h3 className="text-xs font-extrabold uppercase tracking-[0.14em] text-espresso">
+                    Three-Statement Executive Pulse · {selectedCompany.fiscalYear}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('financial-statements')}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-copper-700 hover:text-copper-800 transition-colors"
+                >
+                  Open Statements
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {[
+                  { label: 'Revenue', val: selectedCompany.statementSummary.revenue },
+                  { label: 'EBITDA', val: selectedCompany.statementSummary.ebitda },
+                  { label: 'EBIT', val: selectedCompany.statementSummary.ebit },
+                  { label: 'Net Profit', val: selectedCompany.statementSummary.netProfit },
+                  { label: 'Total Assets', val: selectedCompany.statementSummary.totalAssets },
+                  { label: 'Total Debt', val: selectedCompany.statementSummary.totalDebt },
+                  { label: 'Operating CF', val: selectedCompany.statementSummary.operatingCashFlow },
+                ].map((metric, idx) => (
+                  <motion.div
+                    key={metric.label}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.16 + idx * 0.04, duration: 0.32, ease: LUXE_EASE }}
+                    whileHover={{ y: -2, borderColor: '#D8824B' }}
+                    className="rounded-xl bg-ivory-200/70 border border-sand/80 px-3 py-2.5 transition-colors"
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-taupe truncate">
+                      {metric.label}
+                    </p>
+                    <p
+                      className={`mt-1 text-sm font-extrabold tabular-nums truncate ${
+                        metric.val === null || metric.val === undefined
+                          ? 'text-ochre italic text-xs'
+                          : 'text-espresso'
+                      }`}
+                    >
+                      {metric.val === null || metric.val === undefined
+                        ? 'Missing'
+                        : `₹${Number(metric.val).toFixed(1)} Cr`}
+                    </p>
+                  </motion.div>
+                ))}
+              </div>
+            </motion.section>
+          )}
+
           {/* Main Analytics Split: Revenue & Profit Chart + Financial Health */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-stretch">
             <div className="xl:col-span-8">

@@ -46,7 +46,7 @@ export function AppShell({
             <div className="flex items-center gap-2.5">
               <span className="font-display font-semibold text-espresso">FinSight</span>
               <span>·</span>
-              <span>Corporate Financial Analysis &amp; Credit Risk Intelligence (Phase 2)</span>
+              <span>Corporate Financial Analysis &amp; Credit Risk Intelligence (Phase 3)</span>
             </div>
             <DemoDataBadge label="LocalStorage Persisted · Sample Data Labeled" compact />
           </div>

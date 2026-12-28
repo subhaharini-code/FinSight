@@ -10,6 +10,7 @@ import {
   safeNum,
   sortFinancialYears,
 } from '../utils/financialMetrics.js';
+import { buildThreeStatementModel } from '../utils/threeStatements.js';
 
 function pctDelta(curr, prev) {
   if (!Number.isFinite(prev) || prev === 0) return 'N/A';
@@ -116,6 +117,8 @@ function buildStatementsFromYears(sortedYears) {
 
 export function hydrateCompany(rawCompany) {
   const sortedYears = sortFinancialYears(rawCompany.financialYears || []);
+  const threeStatementModels = sortedYears.map(buildThreeStatementModel);
+  const latestThreeStatement = threeStatementModels[threeStatementModels.length - 1] || null;
   const latest = sortedYears[sortedYears.length - 1] || null;
   const previous = sortedYears.length >= 2 ? sortedYears[sortedYears.length - 2] : null;
   const sector = rawCompany.industry || rawCompany.sector || 'Unclassified';
@@ -153,9 +156,32 @@ export function hydrateCompany(rawCompany) {
       healthBreakdown: [],
       ratios: { liquidity: [], solvency: [], profitability: [], efficiency: [] },
       statements: { columns: [], income: [], balance: [], cashflow: [] },
+      threeStatements: [],
+      latestThreeStatement: null,
+      statementSummary: {
+        revenue: null,
+        ebitda: null,
+        ebit: null,
+        netProfit: null,
+        totalAssets: null,
+        totalDebt: null,
+        operatingCashFlow: null,
+      },
       riskFactors: [],
     };
   }
+
+  const statementSummary = latestThreeStatement
+    ? {
+        revenue: latestThreeStatement.summary.revenue,
+        ebitda: latestThreeStatement.summary.ebitda,
+        ebit: latestThreeStatement.summary.ebit,
+        netProfit: latestThreeStatement.summary.netProfit ?? computeNetProfitFromRecord(latest),
+        totalAssets: latestThreeStatement.summary.totalAssets,
+        totalDebt: latestThreeStatement.summary.totalDebt,
+        operatingCashFlow: latestThreeStatement.summary.operatingCashFlow,
+      }
+    : null;
 
   // If this is an unmodified illustrative seed company, preserve its exact rich Phase 1 snapshot
   if (rawCompany.useSeedSnapshot && rawCompany.seedSnapshot) {
@@ -177,6 +203,9 @@ export function hydrateCompany(rawCompany) {
       financialYears: sortedYears,
       hasFinancials: true,
       statements: buildStatementsFromYears(sortedYears),
+      threeStatements: threeStatementModels,
+      latestThreeStatement,
+      statementSummary,
     };
   }
 
@@ -384,6 +413,9 @@ export function hydrateCompany(rawCompany) {
       ],
     },
     statements: buildStatementsFromYears(sortedYears),
+    threeStatements: threeStatementModels,
+    latestThreeStatement,
+    statementSummary,
     riskFactors: [
       {
         category: 'Credit Leverage Risk',

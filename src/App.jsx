@@ -29,6 +29,7 @@ import {
   saveCompanies,
   saveSelectedCompanyId,
   upsertFinancialYearRecord,
+  upsertThreeStatementRecord,
 } from './services/companyRepository.js';
 import { hydrateCompany } from './services/financialHydrator.js';
 
@@ -198,6 +199,21 @@ export default function App() {
     );
   };
 
+  // CRUD: Phase 3 Full Three Financial Statements
+  const handleSaveThreeStatement = (companyId, formState, originalYear) => {
+    setRawCompanies((prev) =>
+      upsertThreeStatementRecord(prev, companyId, formState, originalYear)
+    );
+    const targetName =
+      rawCompanies.find((c) => c.id === companyId)?.shortName || 'company';
+    showToast(
+      originalYear
+        ? `Updated Three Statements (${formState.year}) for ${targetName}.`
+        : `Added Three Statements (${formState.year}) for ${targetName}.`,
+      'Statements Saved'
+    );
+  };
+
   const requestDeleteFinancialYear = (company, fy) => {
     setConfirmState({
       open: true,
@@ -309,7 +325,7 @@ export default function App() {
             companies={companies}
             selectedCompany={selectedCompany}
             onSelectCompany={setSelectedCompanyId}
-            onAddFinancialYear={(company) => setFyModal({ open: true, company, record: null })}
+            onSaveThreeStatement={handleSaveThreeStatement}
           />
         );
       case 'ratio-analysis':

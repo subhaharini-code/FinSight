@@ -2,6 +2,11 @@
 // Designed so each method can be replaced 1:1 with async FastAPI + PostgreSQL API calls in Phase 3.
 
 import { COMPANIES as SEED_COMPANIES } from '../data/mockData.js';
+import { THREE_STATEMENT_SEEDS } from '../data/threeStatementSeeds.js';
+import {
+  buildThreeStatementModel,
+  parseStrictNumber,
+} from '../utils/threeStatements.js';
 import {
   createSlugId,
   makeShortName,
@@ -267,6 +272,16 @@ const SEED_PROFILES = {
   },
 };
 
+function attachSeedThreeStatements(companyId, financialYears = []) {
+  const companySeed = THREE_STATEMENT_SEEDS[companyId];
+  if (!companySeed) return financialYears;
+  return financialYears.map((fy) => {
+    if (fy.threeStatements) return fy;
+    const match = companySeed[fy.year];
+    return match ? { ...fy, threeStatements: match } : fy;
+  });
+}
+
 export function buildSeedCompanies() {
   return SEED_COMPANIES.map((c) => {
     const profile = SEED_PROFILES[c.id] || {};
@@ -285,7 +300,7 @@ export function buildSeedCompanies() {
       analyst: c.analyst,
       isIllustrative: true,
       useSeedSnapshot: true,
-      financialYears: profile.financialYears || [],
+      financialYears: attachSeedThreeStatements(c.id, profile.financialYears || []),
       seedSnapshot: {
         creditRating: c.creditRating,
         outlook: c.outlook,
@@ -319,7 +334,19 @@ export function loadCompanies() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
-    return parsed;
+    // Non-destructive Phase 3 enrichment: attach illustrative 3-statement seeds
+    // ONLY to unmodified illustrative demo companies lacking threeStatements.
+    // Existing user-created or user-modified records are NEVER overwritten.
+    const enriched = parsed.map((c) => {
+      if (c && c.isIllustrative && c.useSeedSnapshot) {
+        return {
+          ...c,
+          financialYears: attachSeedThreeStatements(c.id, c.financialYears || []),
+        };
+      }
+      return c;
+    });
+    return enriched;
   } catch {
     return buildSeedCompanies();
   }
@@ -482,6 +509,70 @@ export function importValidCsvRows(companies, validRows) {
   });
 
   return { nextCompanies, importedCount, createdCompanies };
+}
+
+export function upsertThreeStatementRecord(companies, companyId, formState, originalYear = null) {
+  const normalizedYear = normalizeYearLabel(formState.year);
+  const parseGroup = (obj) =>
+    Object.fromEntries(
+      Object.entries(obj || {}).map(([k, v]) => [k, parseStrictNumber(v)])
+    );
+
+  const threeStatements = {
+    source: 'three-statement',
+    updatedAt: new Date().toISOString(),
+    income: parseGroup(formState.income),
+    balance: parseGroup(formState.balance),
+    cashFlow: parseGroup(formState.cashFlow),
+  };
+
+  // Compute exact Phase 3 derived summary values to sync back into Phase 2 flat keys
+  const model = buildThreeStatementModel({ year: normalizedYear, threeStatements });
+  const inc = model.income.lines;
+  const bal = model.balance.lines;
+
+  const cleanRecord = {
+    year: normalizedYear,
+    revenue: inc.revenue ?? 0,
+    cogs: inc.cogs ?? 0,
+    operatingExpenses: inc.operatingExpenses ?? 0,
+    ebitda: inc.ebitda ?? 0,
+    depreciation: inc.depreciation ?? 0,
+    interestExpense: inc.financeCosts ?? 0,
+    taxExpense: inc.taxExpense ?? 0,
+    totalAssets: bal.totalAssets ?? 0,
+    totalLiabilities: bal.totalLiabilities ?? 0,
+    shareholdersEquity: bal.totalEquity ?? 0,
+    currentAssets: bal.totalCurrentAssets ?? 0,
+    currentLiabilities: bal.totalCurrentLiabilities ?? 0,
+    totalDebt: bal.totalDebt ?? 0,
+    cashAndEquivalents: bal.cashAndEquivalents ?? 0,
+    threeStatements,
+  };
+
+  return companies.map((c) => {
+    if (c.id !== companyId) return c;
+    const existing = c.financialYears || [];
+    const targetNorm = originalYear
+      ? normalizeYearLabel(originalYear).toLowerCase().replace(/[–—-]/g, '-')
+      : null;
+
+    let nextYears;
+    if (targetNorm) {
+      nextYears = existing.map((fy) => {
+        const norm = normalizeYearLabel(fy.year).toLowerCase().replace(/[–—-]/g, '-');
+        return norm === targetNorm ? cleanRecord : fy;
+      });
+    } else {
+      nextYears = [...existing, cleanRecord];
+    }
+
+    return {
+      ...c,
+      useSeedSnapshot: false,
+      financialYears: sortFinancialYears(nextYears),
+    };
+  });
 }
 
 export function resetToDemoSeed() {

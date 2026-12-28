@@ -148,13 +148,13 @@ function SidebarContent({ activePage, onNavigate, onCloseMobile }) {
           <div className="relative z-10">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-copper-100">
               <Sparkles className="h-3 w-3" />
-              Phase 2 Active
+              Phase 3 Active
             </div>
             <p className="mt-1.5 text-xs font-semibold text-ivory-50 leading-snug">
-              Company &amp; Financial Data Workspace
+              Three Financial Statements Suite
             </p>
             <p className="mt-1 text-[11px] text-copper-100/90 leading-relaxed">
-              Persistent local storage with CSV import &amp; dynamic analytics.
+              Integrated Income, Balance Sheet &amp; Indirect Cash Flow.
             </p>
           </div>
         </div>
