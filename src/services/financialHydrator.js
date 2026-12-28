@@ -12,6 +12,7 @@ import {
 } from '../utils/financialMetrics.js';
 import { buildThreeStatementModel } from '../utils/threeStatements.js';
 import { computeCompanyRatioSeries } from '../utils/financialRatios.js';
+import { assessCompanyCreditRiskSeries } from '../utils/creditRiskEngine.js';
 
 function pctDelta(curr, prev) {
   if (!Number.isFinite(prev) || prev === 0) return 'N/A';
@@ -122,6 +123,7 @@ export function hydrateCompany(rawCompany) {
   const latestThreeStatement = threeStatementModels[threeStatementModels.length - 1] || null;
   const sector = rawCompany.industry || rawCompany.sector || 'Unclassified';
   const ratioEngine = computeCompanyRatioSeries(threeStatementModels, { industry: sector });
+  const creditRiskEngine = assessCompanyCreditRiskSeries(ratioEngine);
   const latest = sortedYears[sortedYears.length - 1] || null;
   const previous = sortedYears.length >= 2 ? sortedYears[sortedYears.length - 2] : null;
   const headquarters = rawCompany.location || rawCompany.headquarters || 'India';
@@ -161,6 +163,7 @@ export function hydrateCompany(rawCompany) {
       threeStatements: [],
       latestThreeStatement: null,
       ratioEngine,
+      creditRiskEngine,
       statementSummary: {
         revenue: null,
         ebitda: null,
@@ -209,6 +212,7 @@ export function hydrateCompany(rawCompany) {
       threeStatements: threeStatementModels,
       latestThreeStatement,
       ratioEngine,
+      creditRiskEngine,
       statementSummary,
     };
   }
@@ -420,6 +424,7 @@ export function hydrateCompany(rawCompany) {
     threeStatements: threeStatementModels,
     latestThreeStatement,
     ratioEngine,
+    creditRiskEngine,
     statementSummary,
     riskFactors: [
       {
