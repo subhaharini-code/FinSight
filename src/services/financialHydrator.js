@@ -11,6 +11,7 @@ import {
   sortFinancialYears,
 } from '../utils/financialMetrics.js';
 import { buildThreeStatementModel } from '../utils/threeStatements.js';
+import { computeCompanyRatioSeries } from '../utils/financialRatios.js';
 
 function pctDelta(curr, prev) {
   if (!Number.isFinite(prev) || prev === 0) return 'N/A';
@@ -119,9 +120,10 @@ export function hydrateCompany(rawCompany) {
   const sortedYears = sortFinancialYears(rawCompany.financialYears || []);
   const threeStatementModels = sortedYears.map(buildThreeStatementModel);
   const latestThreeStatement = threeStatementModels[threeStatementModels.length - 1] || null;
+  const sector = rawCompany.industry || rawCompany.sector || 'Unclassified';
+  const ratioEngine = computeCompanyRatioSeries(threeStatementModels, { industry: sector });
   const latest = sortedYears[sortedYears.length - 1] || null;
   const previous = sortedYears.length >= 2 ? sortedYears[sortedYears.length - 2] : null;
-  const sector = rawCompany.industry || rawCompany.sector || 'Unclassified';
   const headquarters = rawCompany.location || rawCompany.headquarters || 'India';
   const shortName = rawCompany.shortName || makeShortName(rawCompany.name);
   const ticker = rawCompany.ticker || makeTicker(rawCompany.name);
@@ -158,6 +160,7 @@ export function hydrateCompany(rawCompany) {
       statements: { columns: [], income: [], balance: [], cashflow: [] },
       threeStatements: [],
       latestThreeStatement: null,
+      ratioEngine,
       statementSummary: {
         revenue: null,
         ebitda: null,
@@ -205,6 +208,7 @@ export function hydrateCompany(rawCompany) {
       statements: buildStatementsFromYears(sortedYears),
       threeStatements: threeStatementModels,
       latestThreeStatement,
+      ratioEngine,
       statementSummary,
     };
   }
@@ -415,6 +419,7 @@ export function hydrateCompany(rawCompany) {
     statements: buildStatementsFromYears(sortedYears),
     threeStatements: threeStatementModels,
     latestThreeStatement,
+    ratioEngine,
     statementSummary,
     riskFactors: [
       {
