@@ -14,10 +14,18 @@ const EMPTY_FORM = {
   ticker: '',
 };
 
-export function CompanyFormModal({ open, onClose, initialCompany = null, onSubmit }) {
+export function CompanyFormModal({
+  open,
+  onClose,
+  initialCompany = null,
+  onSubmit,
+  persistenceMode = 'demo',
+}) {
   const isEditing = Boolean(initialCompany);
   const [values, setValues] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +43,8 @@ export function CompanyFormModal({ open, onClose, initialCompany = null, onSubmi
       setValues(EMPTY_FORM);
     }
     setErrors({});
+    setSubmitError(null);
+    setIsSubmitting(false);
   }, [open, initialCompany]);
 
   const handleChange = (field, val) => {
@@ -44,15 +54,24 @@ export function CompanyFormModal({ open, onClose, initialCompany = null, onSubmi
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const validationErrors = validateCompanyForm(values);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
     }
-    onSubmit?.(values);
-    onClose?.();
+    setSubmitError(null);
+    setIsSubmitting(true);
+    try {
+      await onSubmit?.(values);
+      onClose?.();
+    } catch (err) {
+      setSubmitError(err?.message || 'Unable to save company. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const inputClass = (field) =>
@@ -69,7 +88,11 @@ export function CompanyFormModal({ open, onClose, initialCompany = null, onSubmi
       title={isEditing ? 'Edit Company Profile' : 'Add New Company'}
       subtitle={
         isEditing
-          ? 'Update corporate metadata stored in your local FinSight workspace.'
+          ? persistenceMode === 'authenticated'
+            ? 'Update corporate metadata synced with your PostgreSQL account.'
+            : 'Update corporate metadata stored in your local FinSight workspace.'
+          : persistenceMode === 'authenticated'
+          ? 'Create a new corporate entity saved directly to your PostgreSQL account.'
           : 'Create a new corporate entity. You can enter annual financial data immediately after.'
       }
       icon={Building2}
@@ -196,12 +219,22 @@ export function CompanyFormModal({ open, onClose, initialCompany = null, onSubmi
           />
         </div>
 
+        {submitError && (
+          <div className="rounded-xl border border-terracotta-border bg-terracotta-soft px-3.5 py-2.5 text-xs font-semibold text-terracotta">
+            {submitError}
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-ivory-300">
-          <ActionButton variant="secondary" onClick={onClose}>
+          <ActionButton variant="secondary" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </ActionButton>
-          <ActionButton type="submit">
-            {isEditing ? 'Save Changes' : 'Create Company'}
+          <ActionButton type="submit" disabled={isSubmitting}>
+            {isSubmitting
+              ? 'Saving...'
+              : isEditing
+              ? 'Save Changes'
+              : 'Create Company'}
           </ActionButton>
         </div>
       </form>

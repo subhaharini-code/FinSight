@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { useAuth } from './hooks/useAuth.js';
 import { AppShell } from './components/layout/AppShell.jsx';
 import { PageTransition } from './components/common/MotionPrimitives.jsx';
 import { ConfirmDialog } from './components/common/ConfirmDialog.jsx';
@@ -7,6 +8,7 @@ import { Toast } from './components/common/Toast.jsx';
 import { CompanyFormModal } from './components/companies/CompanyFormModal.jsx';
 import { FinancialYearFormModal } from './components/companies/FinancialYearFormModal.jsx';
 import { CsvImportModal } from './components/companies/CsvImportModal.jsx';
+import { LegacyMigrationModal } from './components/companies/LegacyMigrationModal.jsx';
 import { OverviewPage } from './pages/OverviewPage.jsx';
 import { CompaniesPage } from './pages/CompaniesPage.jsx';
 import { CompanyProfilePage } from './pages/CompanyProfilePage.jsx';
@@ -20,10 +22,12 @@ import { SettingsPage } from './pages/SettingsPage.jsx';
 import {
   applyCompanyUpdate,
   createCompanyRecord,
+  createCompanyRepository,
   deleteFinancialYearRecord,
   importValidCsvRows,
   loadCompanies,
   loadSelectedCompanyId,
+  readLegacyLocalCompanies,
   removeCompany,
   resetToDemoSeed,
   saveCompanies,
@@ -31,6 +35,12 @@ import {
   upsertFinancialYearRecord,
   upsertThreeStatementRecord,
 } from './services/companyRepository.js';
+import {
+  buildMigrationPlan,
+  loadMigrationProgress,
+  migrateLegacyCompanies,
+} from './services/companyMigration.js';
+import { companyApi } from './services/companyApi.js';
 import { hydrateCompany } from './services/financialHydrator.js';
 
 const PAGE_META = {
@@ -77,12 +87,43 @@ const PAGE_META = {
 };
 
 export default function App() {
-  const [rawCompanies, setRawCompanies] = useState(() => loadCompanies());
-  const [selectedCompanyId, setSelectedCompanyId] = useState(() => {
+  const { user, isAuthenticated } = useAuth();
+  const persistenceMode = isAuthenticated && user?.id !== undefined ? 'authenticated' : 'demo';
+
+  // Strictly isolated state pools so demo data and different users' backend data NEVER mix
+  const [demoRawCompanies, setDemoRawCompanies] = useState(() => loadCompanies());
+  const [demoSelectedId, setDemoSelectedId] = useState(() => {
     const initialList = loadCompanies();
     const storedId = loadSelectedCompanyId(initialList[0]?.id || null);
     return initialList.some((c) => c.id === storedId) ? storedId : initialList[0]?.id || null;
   });
+
+  const [authCompanies, setAuthCompanies] = useState([]);
+  const [authSelectedId, setAuthSelectedId] = useState(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [authMutating, setAuthMutating] = useState(false);
+  const activeUserIdRef = useRef(null);
+
+  // Explicit legacy localStorage migration state (read-only snapshot; NEVER auto-migrates)
+  const [migrationModalOpen, setMigrationModalOpen] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState(() => loadMigrationProgress(null));
+  const [isMigrating, setIsMigrating] = useState(false);
+  const [lastMigrationResult, setLastMigrationResult] = useState(null);
+
+  const authRepository = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return createCompanyRepository({
+      mode: 'authenticated',
+      api: companyApi,
+      userId: user.id,
+    });
+  }, [persistenceMode, user?.id]);
+
+  const rawCompanies = persistenceMode === 'authenticated' ? authCompanies : demoRawCompanies;
+  const selectedCompanyId = persistenceMode === 'authenticated' ? authSelectedId : demoSelectedId;
+  const setSelectedCompanyId = persistenceMode === 'authenticated' ? setAuthSelectedId : setDemoSelectedId;
+
   const [profileCompanyId, setProfileCompanyId] = useState(null);
   const [activePage, setActivePage] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,6 +141,76 @@ export default function App() {
   });
   const [toast, setToast] = useState(null);
 
+  const loadAuthenticatedCompanies = useCallback(
+    async ({ signal } = {}) => {
+      if (!authRepository) return;
+      const expectedUserId = authRepository.userId;
+      setAuthLoading(true);
+      setAuthError(null);
+      try {
+        const list = await authRepository.loadAll({ signal });
+        // Discard stale response if user logged out or switched accounts mid-flight
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthCompanies(list);
+        const storedId = authRepository.loadSelectedId();
+        const nextId = list.some((c) => c.id === storedId) ? storedId : list[0]?.id || null;
+        setAuthSelectedId(nextId);
+        setProfileCompanyId((curr) => (list.some((c) => c.id === curr) ? curr : nextId));
+      } catch (err) {
+        if (err?.isAborted) return;
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthCompanies([]);
+        setAuthError(err?.message || 'Unable to load companies from the backend.');
+      } finally {
+        if (activeUserIdRef.current === expectedUserId) {
+          setAuthLoading(false);
+        }
+      }
+    },
+    [authRepository]
+  );
+
+  // Immediately clear previous user's data on logout or user switch, then load fresh backend list
+  useEffect(() => {
+    if (persistenceMode !== 'authenticated' || !authRepository) {
+      activeUserIdRef.current = null;
+      setAuthCompanies([]);
+      setAuthSelectedId(null);
+      setAuthError(null);
+      setAuthLoading(false);
+      setMigrationModalOpen(false);
+      setLastMigrationResult(null);
+      setMigrationProgress(loadMigrationProgress(null));
+      return undefined;
+    }
+
+    activeUserIdRef.current = authRepository.userId;
+    setAuthCompanies([]);
+    setAuthSelectedId(null);
+    setProfileCompanyId(null);
+    setLastMigrationResult(null);
+    setMigrationProgress(loadMigrationProgress(authRepository.userId));
+
+    const controller = new AbortController();
+    loadAuthenticatedCompanies({ signal: controller.signal });
+    return () => controller.abort();
+  }, [persistenceMode, authRepository, loadAuthenticatedCompanies]);
+
+  // Read-only legacy localStorage companies snapshot for explicit migration review
+  const legacyCompanies = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return [];
+    return readLegacyLocalCompanies();
+  }, [persistenceMode, demoRawCompanies]);
+
+  const migrationPlan = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return buildMigrationPlan({
+      legacyCompanies,
+      backendCompanies: authCompanies,
+      progress: migrationProgress,
+    });
+  }, [persistenceMode, legacyCompanies, authCompanies, migrationProgress]);
+
   // Hydrate all companies into rich dashboard read-models
   const companies = useMemo(() => rawCompanies.map(hydrateCompany), [rawCompanies]);
 
@@ -113,14 +224,20 @@ export default function App() {
     return companies.find((c) => c.id === profileCompanyId) || null;
   }, [companies, profileCompanyId, selectedCompany]);
 
-  // Persist companies and selected ID to localStorage whenever they change
+  // Persist demo companies only when in demo mode (NEVER writes legacy localStorage while authenticated!)
   useEffect(() => {
-    saveCompanies(rawCompanies);
-  }, [rawCompanies]);
+    if (persistenceMode === 'demo') {
+      saveCompanies(demoRawCompanies);
+    }
+  }, [persistenceMode, demoRawCompanies]);
 
   useEffect(() => {
-    saveSelectedCompanyId(selectedCompany?.id || null);
-  }, [selectedCompany]);
+    if (persistenceMode === 'authenticated' && authRepository) {
+      authRepository.saveSelectedId(authSelectedId);
+    } else if (persistenceMode === 'demo') {
+      saveSelectedCompanyId(demoSelectedId);
+    }
+  }, [persistenceMode, authRepository, authSelectedId, demoSelectedId]);
 
   const showToast = (message, title = 'Updated', type = 'success') => {
     const id = Date.now() + Math.random();
@@ -142,15 +259,43 @@ export default function App() {
     handleNavigate('company-profile');
   };
 
-  // CRUD: Companies
-  const handleSaveCompany = (formValues) => {
+  // CRUD: Companies (supports both PostgreSQL authenticated mode and offline demo mode)
+  const handleSaveCompany = async (formValues) => {
+    if (persistenceMode === 'authenticated' && authRepository) {
+      if (authMutating) return;
+      setAuthMutating(true);
+      try {
+        if (companyModal.company) {
+          const targetId = companyModal.company.backendId ?? companyModal.company.id;
+          const updated = await authRepository.update(targetId, formValues);
+          setAuthCompanies((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+          showToast(`"${updated.name}" profile updated in PostgreSQL.`, 'Company Updated');
+        } else {
+          const created = await authRepository.create(formValues);
+          setAuthCompanies((prev) => [created, ...prev]);
+          setAuthSelectedId(created.id);
+          setProfileCompanyId(created.id);
+          showToast(`"${created.name}" saved to your PostgreSQL account.`, 'Company Created');
+          if (activePage === 'companies') {
+            handleNavigate('company-profile');
+          }
+        }
+      } catch (err) {
+        showToast(err?.message || 'Could not save company to server.', 'Save Failed', 'error');
+        throw err; // Keep modal open so user preserves input & sees inline error
+      } finally {
+        setAuthMutating(false);
+      }
+      return;
+    }
+
     if (companyModal.company) {
-      setRawCompanies((prev) => applyCompanyUpdate(prev, companyModal.company.id, formValues));
+      setDemoRawCompanies((prev) => applyCompanyUpdate(prev, companyModal.company.id, formValues));
       showToast(`"${formValues.name}" profile updated.`, 'Company Updated');
     } else {
       const created = createCompanyRecord(formValues);
-      setRawCompanies((prev) => [...prev, created]);
-      setSelectedCompanyId(created.id);
+      setDemoRawCompanies((prev) => [...prev, created]);
+      setDemoSelectedId(created.id);
       setProfileCompanyId(created.id);
       showToast(
         `"${created.name}" added to your workspace. Add its first financial year to generate KPIs.`,
@@ -166,13 +311,42 @@ export default function App() {
     setConfirmState({
       open: true,
       title: `Delete ${company.shortName}?`,
-      message: `This will permanently remove "${company.name}" and all ${(company.financialYears || []).length} financial year record(s) from your local FinSight workspace.`,
+      message:
+        persistenceMode === 'authenticated'
+          ? `This will permanently remove "${company.name}" from your PostgreSQL account and cascade delete its linked records.`
+          : `This will permanently remove "${company.name}" and all ${(company.financialYears || []).length} financial year record(s) from your local FinSight workspace.`,
       confirmLabel: 'Delete Company',
-      onConfirm: () => {
-        setRawCompanies((prev) => {
+      onConfirm: async () => {
+        if (persistenceMode === 'authenticated' && authRepository) {
+          if (authMutating) return;
+          setAuthMutating(true);
+          try {
+            const targetId = company.backendId ?? company.id;
+            await authRepository.remove(targetId);
+            setAuthCompanies((prev) => {
+              const next = prev.filter((c) => c.id !== company.id);
+              if (authSelectedId === company.id) {
+                setAuthSelectedId(next[0]?.id || null);
+              }
+              if (profileCompanyId === company.id) {
+                setProfileCompanyId(next[0]?.id || null);
+                if (activePage === 'company-profile') setActivePage('companies');
+              }
+              return next;
+            });
+            showToast(`"${company.name}" was deleted from PostgreSQL.`, 'Company Deleted', 'info');
+          } catch (err) {
+            showToast(err?.message || 'Failed to delete company.', 'Delete Failed', 'error');
+          } finally {
+            setAuthMutating(false);
+          }
+          return;
+        }
+
+        setDemoRawCompanies((prev) => {
           const next = removeCompany(prev, company.id);
-          if (selectedCompanyId === company.id) {
-            setSelectedCompanyId(next[0]?.id || null);
+          if (demoSelectedId === company.id) {
+            setDemoSelectedId(next[0]?.id || null);
           }
           if (profileCompanyId === company.id) {
             setProfileCompanyId(next[0]?.id || null);
@@ -185,10 +359,55 @@ export default function App() {
     });
   };
 
-  // CRUD: Financial Years
+  // Explicit Legacy localStorage -> PostgreSQL migration (never silent, never deletes local data)
+  const handleConfirmMigration = async (selectedLegacyIds) => {
+    if (persistenceMode !== 'authenticated' || !user?.id || isMigrating) return;
+    setIsMigrating(true);
+    try {
+      const result = await migrateLegacyCompanies({
+        userId: user.id,
+        selectedLegacyIds,
+        legacyCompanies,
+        backendCompanies: authCompanies,
+        companyApi,
+      });
+      setMigrationProgress(result.progress);
+      setLastMigrationResult(result);
+      if (result.createdModels.length > 0) {
+        setAuthCompanies((prev) => [...result.createdModels, ...prev]);
+        setAuthSelectedId((curr) => curr || result.createdModels[0].id);
+      }
+      if (result.failed.length === 0) {
+        showToast(
+          `Migrated ${result.migrated.length} company profile(s)${
+            result.skipped.length > 0 ? `, skipped ${result.skipped.length} existing` : ''
+          }. Original localStorage data preserved.`,
+          'Migration Complete'
+        );
+      } else {
+        showToast(
+          `${result.migrated.length} migrated, ${result.failed.length} failed. Retry safely anytime.`,
+          'Partial Migration',
+          'error'
+        );
+      }
+    } finally {
+      setIsMigrating(false);
+    }
+  };
+
+  // CRUD: Financial Years (offline demo mode until Phase 8C.3)
   const handleSaveFinancialYear = (values, originalYear) => {
     if (!fyModal.company) return;
-    setRawCompanies((prev) =>
+    if (persistenceMode === 'authenticated') {
+      showToast(
+        'Financial year backend sync arrives in the next migration phase. Sign out to edit offline demo data.',
+        'Demo Mode Only',
+        'info'
+      );
+      return;
+    }
+    setDemoRawCompanies((prev) =>
       upsertFinancialYearRecord(prev, fyModal.company.id, values, originalYear)
     );
     showToast(
@@ -199,13 +418,21 @@ export default function App() {
     );
   };
 
-  // CRUD: Phase 3 Full Three Financial Statements
+  // CRUD: Phase 3 Full Three Financial Statements (offline demo mode until Phase 8C.4)
   const handleSaveThreeStatement = (companyId, formState, originalYear) => {
-    setRawCompanies((prev) =>
+    if (persistenceMode === 'authenticated') {
+      showToast(
+        'Financial statement backend sync arrives in a later phase.',
+        'Demo Mode Only',
+        'info'
+      );
+      return;
+    }
+    setDemoRawCompanies((prev) =>
       upsertThreeStatementRecord(prev, companyId, formState, originalYear)
     );
     const targetName =
-      rawCompanies.find((c) => c.id === companyId)?.shortName || 'company';
+      demoRawCompanies.find((c) => c.id === companyId)?.shortName || 'company';
     showToast(
       originalYear
         ? `Updated Three Statements (${formState.year}) for ${targetName}.`
@@ -215,27 +442,43 @@ export default function App() {
   };
 
   const requestDeleteFinancialYear = (company, fy) => {
+    if (persistenceMode === 'authenticated') {
+      showToast(
+        'Financial year deletion sync arrives in a later phase.',
+        'Demo Mode Only',
+        'info'
+      );
+      return;
+    }
     setConfirmState({
       open: true,
       title: `Delete ${fy.year}?`,
       message: `Remove the ${fy.year} financial record from "${company.name}"? Dashboard KPIs and statements will automatically recalculate.`,
       confirmLabel: 'Delete Record',
       onConfirm: () => {
-        setRawCompanies((prev) => deleteFinancialYearRecord(prev, company.id, fy.year));
+        setDemoRawCompanies((prev) => deleteFinancialYearRecord(prev, company.id, fy.year));
         showToast(`Removed ${fy.year} from ${company.shortName}.`, 'Record Deleted', 'info');
       },
     });
   };
 
-  // CSV Import
+  // CSV Import (demo mode only until statement migration phase)
   const handleImportCsvRows = (validRows) => {
+    if (persistenceMode === 'authenticated') {
+      showToast(
+        'CSV financial data import remains in demo mode until statement sync is enabled.',
+        'Demo Mode Only',
+        'info'
+      );
+      return;
+    }
     const { nextCompanies, importedCount, createdCompanies } = importValidCsvRows(
-      rawCompanies,
+      demoRawCompanies,
       validRows
     );
-    setRawCompanies(nextCompanies);
-    if (!selectedCompanyId && nextCompanies[0]) {
-      setSelectedCompanyId(nextCompanies[0].id);
+    setDemoRawCompanies(nextCompanies);
+    if (!demoSelectedId && nextCompanies[0]) {
+      setDemoSelectedId(nextCompanies[0].id);
     }
     showToast(
       `Imported ${importedCount} financial year record(s)${
@@ -255,9 +498,11 @@ export default function App() {
       confirmLabel: 'Restore Samples',
       onConfirm: () => {
         const seeded = resetToDemoSeed();
-        setRawCompanies(seeded);
-        setSelectedCompanyId(seeded[0]?.id || null);
-        setProfileCompanyId(seeded[0]?.id || null);
+        setDemoRawCompanies(seeded);
+        setDemoSelectedId(seeded[0]?.id || null);
+        if (persistenceMode === 'demo') {
+          setProfileCompanyId(seeded[0]?.id || null);
+        }
         showToast('Illustrative sample portfolio restored.', 'Workspace Reset', 'info');
       },
     });
@@ -298,6 +543,12 @@ export default function App() {
             onDeleteCompany={requestDeleteCompany}
             onOpenCsvImport={() => setCsvModalOpen(true)}
             onResetDemo={handleResetDemoData}
+            persistenceMode={persistenceMode}
+            isLoading={persistenceMode === 'authenticated' && authLoading}
+            error={persistenceMode === 'authenticated' ? authError : null}
+            onRetry={persistenceMode === 'authenticated' ? () => loadAuthenticatedCompanies() : null}
+            legacyMigrationCount={migrationPlan?.pendingCount || 0}
+            onOpenMigration={() => setMigrationModalOpen(true)}
           />
         );
       case 'company-profile':
@@ -404,6 +655,16 @@ export default function App() {
         onClose={() => setCompanyModal({ open: false, company: null })}
         initialCompany={companyModal.company}
         onSubmit={handleSaveCompany}
+        persistenceMode={persistenceMode}
+      />
+
+      <LegacyMigrationModal
+        open={migrationModalOpen}
+        onClose={() => setMigrationModalOpen(false)}
+        plan={migrationPlan}
+        isMigrating={isMigrating}
+        lastResult={lastMigrationResult}
+        onConfirmMigrate={handleConfirmMigration}
       />
 
       <FinancialYearFormModal

@@ -17,8 +17,15 @@ import {
   sortFinancialYears,
 } from '../utils/financialMetrics.js';
 
-const STORAGE_KEY = 'finsight_phase2_companies_v1';
-const SELECTED_KEY = 'finsight_phase2_selected_company_v1';
+import { companyApi as defaultCompanyApi } from './companyApi.js';
+import { fromBackendCompanyDto, toBackendCompanyPayload } from './companyMapper.js';
+
+export const COMPANIES_STORAGE_KEY = 'finsight_phase2_companies_v1';
+export const SELECTED_COMPANY_STORAGE_KEY = 'finsight_phase2_selected_company_v1';
+export const AUTH_SELECTED_COMPANY_PREFIX = 'finsight_auth_selected_company_v1_';
+
+const STORAGE_KEY = COMPANIES_STORAGE_KEY;
+const SELECTED_KEY = SELECTED_COMPANY_STORAGE_KEY;
 
 // Seed realistic incorporation years, descriptions, websites & full 14-field FY arrays
 const SEED_PROFILES = {
@@ -580,5 +587,142 @@ export function resetToDemoSeed() {
   saveCompanies(seeded);
   saveSelectedCompanyId(seeded[0]?.id || null);
   return seeded;
+}
+
+/**
+ * Strictly READ-ONLY snapshot of any companies already saved in Phase 1-7 localStorage.
+ * Returns [] if none exist; NEVER creates, modifies, or deletes localStorage entries.
+ */
+export function readLegacyLocalCompanies(storage = null) {
+  try {
+    const store = storage || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+    if (!store) return [];
+    const raw = store.getItem(COMPANIES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Dual-mode Company Repository Factory (Phase 8C.2):
+ *  - mode: 'demo'          -> localStorage persistence (offline Phase 1-7 behavior)
+ *  - mode: 'authenticated' -> FastAPI + PostgreSQL via companyApi (per-user isolated)
+ */
+export function createCompanyRepository({
+  mode = 'demo',
+  api = defaultCompanyApi,
+  storage = null,
+  userId = null,
+} = {}) {
+  const resolveStorage = () =>
+    storage || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+
+  if (mode === 'authenticated') {
+    if (userId === null || userId === undefined) {
+      throw new Error('userId is required for authenticated company repository mode.');
+    }
+    const selectedKey = `${AUTH_SELECTED_COMPANY_PREFIX}${String(userId)}`;
+
+    return {
+      mode: 'authenticated',
+      userId,
+
+      async loadAll(options = {}) {
+        const list = await api.listCompanies(options);
+        if (!Array.isArray(list)) return [];
+        return list.map(fromBackendCompanyDto).filter(Boolean);
+      },
+
+      async getById(companyId, options = {}) {
+        const dto = await api.getCompany(companyId, options);
+        return fromBackendCompanyDto(dto);
+      },
+
+      async create(formValues, options = {}) {
+        const payload = toBackendCompanyPayload(formValues);
+        const dto = await api.createCompany(payload, options);
+        return fromBackendCompanyDto(dto);
+      },
+
+      async update(companyId, formValues, options = {}) {
+        const payload = toBackendCompanyPayload(formValues);
+        const dto = await api.updateCompany(companyId, payload, options);
+        return fromBackendCompanyDto(dto);
+      },
+
+      async remove(companyId, options = {}) {
+        await api.deleteCompany(companyId, options);
+        return true;
+      },
+
+      loadSelectedId() {
+        try {
+          const store = resolveStorage();
+          return store ? store.getItem(selectedKey) || null : null;
+        } catch {
+          return null;
+        }
+      },
+
+      saveSelectedId(companyId) {
+        try {
+          const store = resolveStorage();
+          if (!store) return;
+          if (companyId !== null && companyId !== undefined && String(companyId).trim() !== '') {
+            store.setItem(selectedKey, String(companyId));
+          } else {
+            store.removeItem(selectedKey);
+          }
+        } catch {
+          // Graceful no-op
+        }
+      },
+    };
+  }
+
+  // Offline / Demo mode — preserves existing Phase 1-7 localStorage behavior verbatim
+  return {
+    mode: 'demo',
+    userId: null,
+
+    async loadAll() {
+      return loadCompanies();
+    },
+
+    async getById(companyId) {
+      const list = loadCompanies();
+      return list.find((c) => String(c.id) === String(companyId)) || null;
+    },
+
+    async create(formValues) {
+      const created = createCompanyRecord(formValues);
+      const next = [...loadCompanies(), created];
+      saveCompanies(next);
+      return created;
+    },
+
+    async update(companyId, formValues) {
+      const next = applyCompanyUpdate(loadCompanies(), companyId, formValues);
+      saveCompanies(next);
+      return next.find((c) => String(c.id) === String(companyId)) || null;
+    },
+
+    async remove(companyId) {
+      const next = removeCompany(loadCompanies(), companyId);
+      saveCompanies(next);
+      return true;
+    },
+
+    loadSelectedId(fallbackId = null) {
+      return loadSelectedCompanyId(fallbackId);
+    },
+
+    saveSelectedId(companyId) {
+      saveSelectedCompanyId(companyId);
+    },
+  };
 }
 

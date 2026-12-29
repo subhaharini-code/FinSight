@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowRight,
   Building2,
+  Database,
   Eye,
   LayoutGrid,
   List,
   MapPin,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -35,6 +38,12 @@ export function CompaniesPage({
   onDeleteCompany,
   onOpenCsvImport,
   onResetDemo,
+  persistenceMode = 'demo',
+  isLoading = false,
+  error = null,
+  onRetry = null,
+  legacyMigrationCount = 0,
+  onOpenMigration = null,
 }) {
   const [filterIndustry, setFilterIndustry] = useState('All');
   const [query, setQuery] = useState('');
@@ -65,7 +74,14 @@ export function CompaniesPage({
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <DemoDataBadge label="Phase 2 · LocalStorage Persisted" />
+            {persistenceMode === 'authenticated' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-sage-soft border border-sage-border px-2.5 py-0.5 text-[11px] font-bold text-sage">
+                <Database className="h-3 w-3" />
+                PostgreSQL · Account Synced
+              </span>
+            ) : (
+              <DemoDataBadge label="Phase 2 · LocalStorage Persisted" />
+            )}
             <span className="rounded-full bg-ivory-200 border border-sand px-2.5 py-0.5 text-[11px] font-bold text-espresso-700">
               {companies.length} {companies.length === 1 ? 'Company' : 'Companies'}
             </span>
@@ -76,6 +92,12 @@ export function CompaniesPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {persistenceMode === 'authenticated' && legacyMigrationCount > 0 && onOpenMigration && (
+            <ActionButton variant="secondary" onClick={onOpenMigration} className="text-xs sm:text-sm">
+              <Database className="h-4 w-4" />
+              Migrate Local ({legacyMigrationCount})
+            </ActionButton>
+          )}
           <ActionButton variant="secondary" onClick={onOpenCsvImport} className="text-xs sm:text-sm">
             <Upload className="h-4 w-4" />
             Import CSV
@@ -86,6 +108,38 @@ export function CompaniesPage({
           </ActionButton>
         </div>
       </div>
+
+      {/* Explicit Legacy LocalStorage Migration Banner (authenticated mode only) */}
+      {persistenceMode === 'authenticated' && legacyMigrationCount > 0 && onOpenMigration && (
+        <div className="rounded-2xl border border-copper-200 bg-copper-50/80 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-espresso-700">
+            <Database className="h-4 w-4 text-copper-700 shrink-0 mt-0.5" />
+            <p>
+              <strong>{legacyMigrationCount} offline localStorage {legacyMigrationCount === 1 ? 'company' : 'companies'}</strong> detected from earlier sessions.
+              Original data is untouched — review and migrate explicitly whenever ready.
+            </p>
+          </div>
+          <ActionButton variant="secondary" onClick={onOpenMigration} className="text-xs py-2 shrink-0">
+            Review &amp; Migrate
+          </ActionButton>
+        </div>
+      )}
+
+      {/* Backend Error Banner */}
+      {error && (
+        <div className="rounded-2xl border border-terracotta-border bg-terracotta-soft p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs font-semibold text-terracotta">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <p>{error}</p>
+          </div>
+          {onRetry && (
+            <ActionButton variant="secondary" onClick={onRetry} className="text-xs py-1.5 shrink-0">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </ActionButton>
+          )}
+        </div>
+      )}
 
       {/* Search, Industry Filter & View Mode Toggle */}
       <div className="rounded-2xl card-surface p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -157,29 +211,50 @@ export function CompaniesPage({
         </div>
       </div>
 
-      {/* Empty States */}
-      {companies.length === 0 ? (
+      {/* Empty / Loading States */}
+      {isLoading ? (
+        <div className="rounded-3xl card-surface p-12 text-center space-y-3">
+          <RefreshCw className="mx-auto h-7 w-7 text-copper-600 animate-spin" />
+          <h3 className="text-base font-bold text-espresso">Loading companies from PostgreSQL...</h3>
+          <p className="text-sm text-taupe">Fetching corporate profiles belonging to your account.</p>
+        </div>
+      ) : companies.length === 0 ? (
         <div className="rounded-3xl card-surface p-12 text-center space-y-4">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-copper-50 border border-copper-200 text-copper-600">
             <Building2 className="h-7 w-7" />
           </div>
-          <h3 className="text-lg font-bold text-espresso">No companies in your workspace</h3>
+          <h3 className="text-lg font-bold text-espresso">
+            {persistenceMode === 'authenticated'
+              ? 'No companies saved in your account yet'
+              : 'No companies in your workspace'}
+          </h3>
           <p className="text-sm text-taupe max-w-md mx-auto">
-            Add your first corporate entity, import a CSV file, or restore the illustrative Phase 1 sample portfolio.
+            {persistenceMode === 'authenticated'
+              ? 'Add your first corporate entity to PostgreSQL or migrate existing offline localStorage companies.'
+              : 'Add your first corporate entity, import a CSV file, or restore the illustrative Phase 1 sample portfolio.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
             <ActionButton onClick={onAddCompany}>
               <Plus className="h-4 w-4" />
               Add First Company
             </ActionButton>
-            <ActionButton variant="secondary" onClick={onOpenCsvImport}>
-              <Upload className="h-4 w-4" />
-              Import CSV
-            </ActionButton>
-            <ActionButton variant="subtle" onClick={onResetDemo}>
-              <RotateCcw className="h-4 w-4" />
-              Restore Sample Data
-            </ActionButton>
+            {persistenceMode === 'authenticated' && legacyMigrationCount > 0 && onOpenMigration ? (
+              <ActionButton variant="secondary" onClick={onOpenMigration}>
+                <Database className="h-4 w-4" />
+                Migrate Local ({legacyMigrationCount})
+              </ActionButton>
+            ) : (
+              <>
+                <ActionButton variant="secondary" onClick={onOpenCsvImport}>
+                  <Upload className="h-4 w-4" />
+                  Import CSV
+                </ActionButton>
+                <ActionButton variant="subtle" onClick={onResetDemo}>
+                  <RotateCcw className="h-4 w-4" />
+                  Restore Sample Data
+                </ActionButton>
+              </>
+            )}
           </div>
         </div>
       ) : filtered.length === 0 ? (
