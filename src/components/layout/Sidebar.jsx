@@ -148,13 +148,13 @@ function SidebarContent({ activePage, onNavigate, onCloseMobile }) {
           <div className="relative z-10">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-copper-100">
               <Sparkles className="h-3 w-3" />
-              Phase 5 Active
+              Phase 6 Active
             </div>
             <p className="mt-1.5 text-xs font-semibold text-ivory-50 leading-snug">
-              Credit Risk Scoring Engine
+              Benchmarking &amp; Scenario Studio
             </p>
             <p className="mt-1 text-[11px] text-copper-100/90 leading-relaxed">
-              Deterministic 0–100 risk gauge, drivers &amp; alerts.
+              2–4 peer matrix &amp; double-entry what-if modelling.
             </p>
           </div>
         </div>
