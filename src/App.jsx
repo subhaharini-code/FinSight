@@ -357,7 +357,13 @@ export default function App() {
           />
         );
       case 'reports':
-        return <ReportsPage />;
+        return (
+          <ReportsPage
+            companies={companies}
+            selectedCompany={selectedCompany}
+            onSelectCompany={setSelectedCompanyId}
+          />
+        );
       case 'settings':
         return <SettingsPage onResetDemo={handleResetDemoData} />;
       default:
