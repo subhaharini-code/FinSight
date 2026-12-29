@@ -1,16 +1,19 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Building2,
   Calendar,
+  Database,
   ExternalLink,
   FileSpreadsheet,
   Globe,
   MapPin,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -33,6 +36,14 @@ export function CompanyProfilePage({
   onEditFinancialYear,
   onDeleteFinancialYear,
   onOpenCsvImport,
+  persistenceMode = 'demo',
+  isFyLoading = false,
+  fyError = null,
+  isFyMutating = false,
+  onRetryFinancialYears = null,
+  legacyFyMigrationCount = 0,
+  onOpenFyMigration = null,
+  backendFinancialYears = null,
 }) {
   if (!company) {
     return (
@@ -46,7 +57,10 @@ export function CompanyProfilePage({
     );
   }
 
-  const years = company.financialYears || [];
+  const years =
+    persistenceMode === 'authenticated' && Array.isArray(backendFinancialYears)
+      ? backendFinancialYears
+      : company.financialYears || [];
 
   return (
     <div className="space-y-6">
@@ -214,24 +228,48 @@ export function CompanyProfilePage({
               <FileSpreadsheet className="h-5 w-5" />
             </span>
             <div>
-              <h3 className="text-base font-bold text-espresso">Financial Year Records</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-espresso">Financial Year Records</h3>
+                {persistenceMode === 'authenticated' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sage-soft border border-sage-border px-2 py-0.5 text-[10px] font-bold text-sage">
+                    <Database className="h-3 w-3" />
+                    PostgreSQL
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-taupe">
-                Manage annual statements (₹ Crores). Duplicate financial years are automatically blocked.
+                {persistenceMode === 'authenticated'
+                  ? 'Synced reporting periods stored in PostgreSQL. Duplicate fiscal years are blocked.'
+                  : 'Manage annual statements (₹ Crores). Duplicate financial years are automatically blocked.'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <ActionButton
-              variant="secondary"
-              onClick={onOpenCsvImport}
-              className="text-xs py-2 px-3.5"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Import CSV
-            </ActionButton>
+            {persistenceMode === 'authenticated' && legacyFyMigrationCount > 0 && onOpenFyMigration && (
+              <ActionButton
+                variant="secondary"
+                onClick={onOpenFyMigration}
+                disabled={isFyMutating}
+                className="text-xs py-2 px-3.5"
+              >
+                <Database className="h-3.5 w-3.5" />
+                Import Local ({legacyFyMigrationCount})
+              </ActionButton>
+            )}
+            {persistenceMode === 'demo' && (
+              <ActionButton
+                variant="secondary"
+                onClick={onOpenCsvImport}
+                className="text-xs py-2 px-3.5"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Import CSV
+              </ActionButton>
+            )}
             <ActionButton
               onClick={() => onAddFinancialYear(company)}
+              disabled={isFyMutating}
               className="text-xs py-2 px-3.5"
             >
               <Plus className="h-4 w-4" />
@@ -240,21 +278,109 @@ export function CompanyProfilePage({
           </div>
         </div>
 
-        {years.length === 0 ? (
+        {persistenceMode === 'authenticated' && fyError && (
+          <div className="mx-5 sm:mx-6 mt-4 rounded-2xl border border-terracotta-border bg-terracotta-soft px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-2 text-xs font-semibold text-terracotta">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{fyError}</span>
+            </div>
+            {onRetryFinancialYears && (
+              <ActionButton variant="secondary" onClick={onRetryFinancialYears} className="text-xs py-1.5 shrink-0">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </ActionButton>
+            )}
+          </div>
+        )}
+
+        {persistenceMode === 'authenticated' && isFyLoading ? (
+          <div className="p-10 text-center space-y-3">
+            <RefreshCw className="mx-auto h-6 w-6 text-copper-600 animate-spin" />
+            <h4 className="text-sm font-bold text-espresso">Loading financial years from PostgreSQL...</h4>
+            <p className="text-xs text-taupe">Fetching reporting periods for {company.shortName}.</p>
+          </div>
+        ) : years.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-copper-50 border border-copper-200 text-copper-600">
               <FileSpreadsheet className="h-6 w-6" />
             </div>
             <h4 className="text-base font-bold text-espresso">No financial years recorded yet</h4>
             <p className="text-sm text-taupe max-w-md mx-auto">
-              Enter annual financial data manually or upload a CSV file to unlock KPI cards, trend charts, ratios, and credit risk scoring for {company.shortName}.
+              {persistenceMode === 'authenticated'
+                ? `Add your first reporting period for ${company.shortName} in PostgreSQL.`
+                : `Enter annual financial data manually or upload a CSV file to unlock KPI cards, trend charts, ratios, and credit risk scoring for ${company.shortName}.`}
             </p>
-            <div className="pt-2 flex items-center justify-center gap-2.5">
-              <ActionButton onClick={() => onAddFinancialYear(company)}>
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+              <ActionButton onClick={() => onAddFinancialYear(company)} disabled={isFyMutating}>
                 <Plus className="h-4 w-4" />
                 Add First Financial Year
               </ActionButton>
+              {persistenceMode === 'authenticated' && legacyFyMigrationCount > 0 && onOpenFyMigration && (
+                <ActionButton variant="secondary" onClick={onOpenFyMigration} disabled={isFyMutating}>
+                  <Database className="h-4 w-4" />
+                  Import Local ({legacyFyMigrationCount})
+                </ActionButton>
+              )}
             </div>
+          </div>
+        ) : persistenceMode === 'authenticated' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead>
+                <tr className="bg-ivory-200/70 border-b border-sand/70 text-[11px] font-bold uppercase tracking-[0.12em] text-taupe">
+                  <th className="py-3.5 px-6">Fiscal Year</th>
+                  <th className="py-3.5 px-4">Start Date</th>
+                  <th className="py-3.5 px-4">End Date</th>
+                  <th className="py-3.5 px-4">Currency</th>
+                  <th className="py-3.5 px-4">Created</th>
+                  <th className="py-3.5 px-6 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ivory-300/80 text-sm">
+                {years.map((fy) => (
+                  <tr key={fy.id || fy.fiscalYear} className="hover:bg-ivory-200/45 transition-colors">
+                    <td className="py-3.5 px-6 font-bold text-espresso">{fy.fiscalYear || fy.year}</td>
+                    <td className="py-3.5 px-4 tabular-nums text-espresso-700">{fy.startDate || '—'}</td>
+                    <td className="py-3.5 px-4 tabular-nums text-espresso-700">{fy.endDate || '—'}</td>
+                    <td className="py-3.5 px-4">
+                      <span className="rounded-lg bg-ivory-200 border border-sand px-2 py-0.5 text-[11px] font-bold text-espresso-700">
+                        {fy.currency || 'INR_CR'}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-xs text-taupe tabular-nums">
+                      {fy.createdAt ? String(fy.createdAt).slice(0, 10) : '—'}
+                    </td>
+                    <td className="py-3.5 px-6 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isFyMutating}
+                          onClick={() => onEditFinancialYear(company, fy)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sand bg-ivory-50 text-espresso-700 hover:border-copper-300 hover:text-copper-700 transition-colors disabled:opacity-50"
+                          title={`Edit ${fy.fiscalYear || fy.year}`}
+                          aria-label={`Edit ${fy.fiscalYear || fy.year}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isFyMutating}
+                          onClick={() => onDeleteFinancialYear(company, fy)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-terracotta-border bg-terracotta-soft text-terracotta hover:brightness-95 transition-all disabled:opacity-50"
+                          title={`Delete ${fy.fiscalYear || fy.year}`}
+                          aria-label={`Delete ${fy.fiscalYear || fy.year}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="px-6 py-3 text-[11px] text-taupe border-t border-ivory-300/70 bg-ivory-100/50">
+              Showing PostgreSQL financial-year metadata only. Statement values are not fabricated; three-statement backend sync arrives in a subsequent phase.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">

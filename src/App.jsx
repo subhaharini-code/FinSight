@@ -7,8 +7,11 @@ import { ConfirmDialog } from './components/common/ConfirmDialog.jsx';
 import { Toast } from './components/common/Toast.jsx';
 import { CompanyFormModal } from './components/companies/CompanyFormModal.jsx';
 import { FinancialYearFormModal } from './components/companies/FinancialYearFormModal.jsx';
+import { BackendFinancialYearModal } from './components/companies/BackendFinancialYearModal.jsx';
+import { LegacyFyMigrationModal } from './components/companies/LegacyFyMigrationModal.jsx';
 import { CsvImportModal } from './components/companies/CsvImportModal.jsx';
 import { LegacyMigrationModal } from './components/companies/LegacyMigrationModal.jsx';
+import { AuthModal } from './components/auth/AuthModal.jsx';
 import { OverviewPage } from './pages/OverviewPage.jsx';
 import { CompaniesPage } from './pages/CompaniesPage.jsx';
 import { CompanyProfilePage } from './pages/CompanyProfilePage.jsx';
@@ -40,6 +43,14 @@ import {
   loadMigrationProgress,
   migrateLegacyCompanies,
 } from './services/companyMigration.js';
+import {
+  buildFyMigrationPlan,
+  findLegacyCompanyForBackend,
+  loadFyMigrationProgress,
+  migrateLegacyFinancialYears,
+} from './services/financialYearMigration.js';
+import { createFinancialYearRepository } from './services/financialYearRepository.js';
+import { financialYearApi } from './services/financialYearApi.js';
 import { companyApi } from './services/companyApi.js';
 import { hydrateCompany } from './services/financialHydrator.js';
 
@@ -87,7 +98,7 @@ const PAGE_META = {
 };
 
 export default function App() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isInitializing, logout } = useAuth();
   const persistenceMode = isAuthenticated && user?.id !== undefined ? 'authenticated' : 'demo';
 
   // Strictly isolated state pools so demo data and different users' backend data NEVER mix
@@ -111,11 +122,30 @@ export default function App() {
   const [isMigrating, setIsMigrating] = useState(false);
   const [lastMigrationResult, setLastMigrationResult] = useState(null);
 
+  // Authenticated PostgreSQL Financial Year state (strictly isolated per user & company)
+  const [authFyByCompany, setAuthFyByCompany] = useState({});
+  const [authFyLoading, setAuthFyLoading] = useState(false);
+  const [authFyError, setAuthFyError] = useState(null);
+  const [authFyMutating, setAuthFyMutating] = useState(false);
+  const [fyMigrationModalOpen, setFyMigrationModalOpen] = useState(false);
+  const [fyMigrationProgress, setFyMigrationProgress] = useState(() => loadFyMigrationProgress(null));
+  const [isMigratingFy, setIsMigratingFy] = useState(false);
+  const [lastFyMigrationResult, setLastFyMigrationResult] = useState(null);
+
   const authRepository = useMemo(() => {
     if (persistenceMode !== 'authenticated') return null;
     return createCompanyRepository({
       mode: 'authenticated',
       api: companyApi,
+      userId: user.id,
+    });
+  }, [persistenceMode, user?.id]);
+
+  const authFyRepository = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return createFinancialYearRepository({
+      mode: 'authenticated',
+      api: financialYearApi,
       userId: user.id,
     });
   }, [persistenceMode, user?.id]);
@@ -132,6 +162,7 @@ export default function App() {
   const [companyModal, setCompanyModal] = useState({ open: false, company: null });
   const [fyModal, setFyModal] = useState({ open: false, company: null, record: null });
   const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [authModal, setAuthModal] = useState({ open: false, initialMode: 'login' });
   const [confirmState, setConfirmState] = useState({
     open: false,
     title: '',
@@ -181,6 +212,12 @@ export default function App() {
       setMigrationModalOpen(false);
       setLastMigrationResult(null);
       setMigrationProgress(loadMigrationProgress(null));
+      setAuthFyByCompany({});
+      setAuthFyError(null);
+      setAuthFyLoading(false);
+      setFyMigrationModalOpen(false);
+      setLastFyMigrationResult(null);
+      setFyMigrationProgress(loadFyMigrationProgress(null));
       return undefined;
     }
 
@@ -190,6 +227,11 @@ export default function App() {
     setProfileCompanyId(null);
     setLastMigrationResult(null);
     setMigrationProgress(loadMigrationProgress(authRepository.userId));
+    setAuthFyByCompany({});
+    setAuthFyError(null);
+    setFyMigrationModalOpen(false);
+    setLastFyMigrationResult(null);
+    setFyMigrationProgress(loadFyMigrationProgress(authRepository.userId));
 
     const controller = new AbortController();
     loadAuthenticatedCompanies({ signal: controller.signal });
@@ -210,6 +252,69 @@ export default function App() {
       progress: migrationProgress,
     });
   }, [persistenceMode, legacyCompanies, authCompanies, migrationProgress]);
+
+  // Fetch PostgreSQL financial years for the active profile company when authenticated
+  const loadFinancialYearsForCompany = useCallback(
+    async (company, { signal } = {}) => {
+      if (persistenceMode !== 'authenticated' || !authFyRepository || !company) return;
+      const expectedUserId = authFyRepository.userId;
+      const backendCompanyId = company.backendId ?? company.id;
+      const key = String(company.id);
+
+      setAuthFyLoading(true);
+      setAuthFyError(null);
+      try {
+        const list = await authFyRepository.listByCompany(backendCompanyId, { signal });
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthFyByCompany((prev) => ({ ...prev, [key]: list }));
+      } catch (err) {
+        if (err?.isAborted) return;
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthFyError(err?.message || 'Unable to load financial years from PostgreSQL.');
+      } finally {
+        if (activeUserIdRef.current === expectedUserId) {
+          setAuthFyLoading(false);
+        }
+      }
+    },
+    [persistenceMode, authFyRepository]
+  );
+
+  useEffect(() => {
+    if (persistenceMode !== 'authenticated' || !profileCompany || activePage !== 'company-profile') {
+      return undefined;
+    }
+    const controller = new AbortController();
+    loadFinancialYearsForCompany(profileCompany, { signal: controller.signal });
+    return () => controller.abort();
+  }, [persistenceMode, activePage, profileCompany?.id, loadFinancialYearsForCompany]);
+
+  const activeBackendFinancialYears = useMemo(() => {
+    if (persistenceMode !== 'authenticated' || !profileCompany) return [];
+    return authFyByCompany[String(profileCompany.id)] || [];
+  }, [persistenceMode, profileCompany, authFyByCompany]);
+
+  const fyMigrationPlan = useMemo(() => {
+    if (persistenceMode !== 'authenticated' || !profileCompany) return null;
+    const legacyMatch = findLegacyCompanyForBackend(
+      profileCompany,
+      legacyCompanies,
+      migrationProgress.mapping
+    );
+    return buildFyMigrationPlan({
+      backendCompany: profileCompany,
+      legacyCompany: legacyMatch,
+      backendYears: activeBackendFinancialYears,
+      progress: fyMigrationProgress,
+    });
+  }, [
+    persistenceMode,
+    profileCompany,
+    legacyCompanies,
+    migrationProgress.mapping,
+    activeBackendFinancialYears,
+    fyMigrationProgress,
+  ]);
 
   // Hydrate all companies into rich dashboard read-models
   const companies = useMemo(() => rawCompanies.map(hydrateCompany), [rawCompanies]);
@@ -323,6 +428,11 @@ export default function App() {
           try {
             const targetId = company.backendId ?? company.id;
             await authRepository.remove(targetId);
+            setAuthFyByCompany((prev) => {
+              const next = { ...prev };
+              delete next[String(company.id)];
+              return next;
+            });
             setAuthCompanies((prev) => {
               const next = prev.filter((c) => c.id !== company.id);
               if (authSelectedId === company.id) {
@@ -396,17 +506,107 @@ export default function App() {
     }
   };
 
-  // CRUD: Financial Years (offline demo mode until Phase 8C.3)
-  const handleSaveFinancialYear = (values, originalYear) => {
-    if (!fyModal.company) return;
-    if (persistenceMode === 'authenticated') {
-      showToast(
-        'Financial year backend sync arrives in the next migration phase. Sign out to edit offline demo data.',
-        'Demo Mode Only',
-        'info'
-      );
+  // CRUD: Authenticated PostgreSQL Financial Years (metadata only — never creates statements)
+  const handleSaveBackendFinancialYear = async (values, initialRecord) => {
+    if (persistenceMode !== 'authenticated' || !authFyRepository || !fyModal.company) return;
+    if (authFyMutating) return;
+    const company = fyModal.company;
+    const backendCompanyId = company.backendId ?? company.id;
+    const key = String(company.id);
+
+    setAuthFyMutating(true);
+    try {
+      if (initialRecord) {
+        const fyId = initialRecord.backendId ?? initialRecord.id;
+        const updated = await authFyRepository.update(backendCompanyId, fyId, values);
+        setAuthFyByCompany((prev) => {
+          const curr = prev[key] || [];
+          const next = curr
+            .map((row) => (String(row.id) === String(updated.id) ? updated : row))
+            .sort((a, b) => String(a.fiscalYear).localeCompare(String(b.fiscalYear)));
+          return { ...prev, [key]: next };
+        });
+        showToast(
+          `Updated ${updated.fiscalYear} for ${company.shortName} in PostgreSQL.`,
+          'Financial Year Updated'
+        );
+      } else {
+        const created = await authFyRepository.create(backendCompanyId, values);
+        setAuthFyByCompany((prev) => {
+          const next = [...(prev[key] || []), created].sort((a, b) =>
+            String(a.fiscalYear).localeCompare(String(b.fiscalYear))
+          );
+          return { ...prev, [key]: next };
+        });
+        showToast(
+          `Added ${created.fiscalYear} to ${company.shortName} in PostgreSQL.`,
+          'Financial Year Added'
+        );
+      }
+    } catch (err) {
+      showToast(err?.message || 'Unable to save financial year.', 'Save Failed', 'error');
+      throw err;
+    } finally {
+      setAuthFyMutating(false);
+    }
+  };
+
+  // Explicit Legacy localStorage -> PostgreSQL Financial Year Metadata migration
+  const handleConfirmFyMigration = async (selectedMapKeys) => {
+    if (
+      persistenceMode !== 'authenticated' ||
+      !user?.id ||
+      !profileCompany ||
+      !fyMigrationPlan ||
+      isMigratingFy
+    ) {
       return;
     }
+    const backendCompanyId = profileCompany.backendId ?? profileCompany.id;
+    const key = String(profileCompany.id);
+    setIsMigratingFy(true);
+    try {
+      const result = await migrateLegacyFinancialYears({
+        userId: user.id,
+        backendCompanyId,
+        selectedMapKeys,
+        planItems: fyMigrationPlan.items,
+        backendYears: activeBackendFinancialYears,
+        financialYearApi,
+      });
+      setFyMigrationProgress(result.progress);
+      setLastFyMigrationResult(result);
+      if (result.createdModels.length > 0) {
+        setAuthFyByCompany((prev) => {
+          const next = [...(prev[key] || []), ...result.createdModels].sort((a, b) =>
+            String(a.fiscalYear).localeCompare(String(b.fiscalYear))
+          );
+          return { ...prev, [key]: next };
+        });
+      }
+      if (result.failed.length === 0) {
+        showToast(
+          `Imported ${result.migrated.length} financial year(s)${
+            result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : ''
+          }. Original localStorage data preserved.`,
+          'Financial Years Imported'
+        );
+      } else {
+        showToast(
+          `${result.migrated.length} imported, ${result.failed.length} failed. Retry safely anytime.`,
+          'Partial Import',
+          'error'
+        );
+      }
+    } finally {
+      setIsMigratingFy(false);
+    }
+  };
+
+  // CRUD: Financial Years (offline demo mode)
+  const handleSaveFinancialYear = (values, originalYear) => {
+    if (!fyModal.company) return;
+    if (persistenceMode === 'authenticated') return;
     setDemoRawCompanies((prev) =>
       upsertFinancialYearRecord(prev, fyModal.company.id, values, originalYear)
     );
@@ -442,12 +642,33 @@ export default function App() {
   };
 
   const requestDeleteFinancialYear = (company, fy) => {
-    if (persistenceMode === 'authenticated') {
-      showToast(
-        'Financial year deletion sync arrives in a later phase.',
-        'Demo Mode Only',
-        'info'
-      );
+    if (persistenceMode === 'authenticated' && authFyRepository) {
+      const fyLabel = fy.fiscalYear || fy.year;
+      setConfirmState({
+        open: true,
+        title: `Delete ${fyLabel}?`,
+        message: `Remove "${fyLabel}" from "${company.name}" in PostgreSQL? Any linked financial statements will also be deleted.`,
+        confirmLabel: 'Delete Record',
+        onConfirm: async () => {
+          if (authFyMutating) return;
+          setAuthFyMutating(true);
+          try {
+            const backendCompanyId = company.backendId ?? company.id;
+            const fyId = fy.backendId ?? fy.id;
+            const key = String(company.id);
+            await authFyRepository.remove(backendCompanyId, fyId);
+            setAuthFyByCompany((prev) => ({
+              ...prev,
+              [key]: (prev[key] || []).filter((row) => String(row.id) !== String(fy.id)),
+            }));
+            showToast(`Removed ${fyLabel} from ${company.shortName}.`, 'Record Deleted', 'info');
+          } catch (err) {
+            showToast(err?.message || 'Unable to delete financial year.', 'Delete Failed', 'error');
+          } finally {
+            setAuthFyMutating(false);
+          }
+        },
+      });
       return;
     }
     setConfirmState({
@@ -506,6 +727,30 @@ export default function App() {
         showToast('Illustrative sample portfolio restored.', 'Workspace Reset', 'info');
       },
     });
+  };
+
+  const handleOpenAuth = (initialMode = 'login') => {
+    setAuthModal({ open: true, initialMode });
+  };
+
+  const handleLogout = () => {
+    logout();
+    setProfileCompanyId(null);
+    showToast(
+      'Signed out cleanly. Switched back to offline demo workspace with local data intact.',
+      'Signed Out',
+      'info'
+    );
+  };
+
+  const handleAuthSuccess = ({ mode: authMode, user: authedUser }) => {
+    const label = authedUser?.name || authedUser?.email || 'your account';
+    showToast(
+      authMode === 'register'
+        ? `Account created and signed in as ${label}.`
+        : `Welcome back, ${label}. Loading your PostgreSQL companies.`,
+      authMode === 'register' ? 'Account Created' : 'Signed In'
+    );
   };
 
   const meta =
@@ -568,6 +813,21 @@ export default function App() {
             }
             onDeleteFinancialYear={requestDeleteFinancialYear}
             onOpenCsvImport={() => setCsvModalOpen(true)}
+            persistenceMode={persistenceMode}
+            backendFinancialYears={activeBackendFinancialYears}
+            isFyLoading={persistenceMode === 'authenticated' && authFyLoading}
+            fyError={persistenceMode === 'authenticated' ? authFyError : null}
+            isFyMutating={persistenceMode === 'authenticated' && authFyMutating}
+            onRetryFinancialYears={
+              persistenceMode === 'authenticated' && profileCompany
+                ? () => loadFinancialYearsForCompany(profileCompany)
+                : null
+            }
+            legacyFyMigrationCount={fyMigrationPlan?.pendingCount || 0}
+            onOpenFyMigration={() => {
+              setLastFyMigrationResult(null);
+              setFyMigrationModalOpen(true);
+            }}
           />
         );
       case 'financial-statements':
@@ -642,6 +902,11 @@ export default function App() {
       onSearchChange={setSearchQuery}
       companies={companies}
       onSelectCompany={setSelectedCompanyId}
+      user={user}
+      isAuthenticated={isAuthenticated}
+      isAuthInitializing={isInitializing}
+      onOpenAuth={handleOpenAuth}
+      onLogout={handleLogout}
     >
       <AnimatePresence mode="wait">
         <PageTransition pageKey={`${activePage}-${activePage === 'company-profile' ? profileCompanyId : ''}`}>
@@ -667,13 +932,36 @@ export default function App() {
         onConfirmMigrate={handleConfirmMigration}
       />
 
-      <FinancialYearFormModal
-        open={fyModal.open}
-        onClose={() => setFyModal({ open: false, company: null, record: null })}
-        companyName={fyModal.company?.name || ''}
-        existingYears={fyModal.company?.financialYears || []}
-        initialRecord={fyModal.record}
-        onSubmit={handleSaveFinancialYear}
+      {persistenceMode === 'authenticated' ? (
+        <BackendFinancialYearModal
+          open={fyModal.open}
+          onClose={() => setFyModal({ open: false, company: null, record: null })}
+          companyName={fyModal.company?.name || ''}
+          existingYears={
+            fyModal.company ? authFyByCompany[String(fyModal.company.id)] || [] : []
+          }
+          initialRecord={fyModal.record}
+          onSubmit={handleSaveBackendFinancialYear}
+        />
+      ) : (
+        <FinancialYearFormModal
+          open={fyModal.open}
+          onClose={() => setFyModal({ open: false, company: null, record: null })}
+          companyName={fyModal.company?.name || ''}
+          existingYears={fyModal.company?.financialYears || []}
+          initialRecord={fyModal.record}
+          onSubmit={handleSaveFinancialYear}
+        />
+      )}
+
+      <LegacyFyMigrationModal
+        open={fyMigrationModalOpen}
+        onClose={() => setFyMigrationModalOpen(false)}
+        companyName={profileCompany?.name || ''}
+        plan={fyMigrationPlan}
+        isMigrating={isMigratingFy}
+        lastResult={lastFyMigrationResult}
+        onConfirmMigrate={handleConfirmFyMigration}
       />
 
       <CsvImportModal
@@ -690,6 +978,13 @@ export default function App() {
         title={confirmState.title}
         message={confirmState.message}
         confirmLabel={confirmState.confirmLabel}
+      />
+
+      <AuthModal
+        open={authModal.open}
+        initialMode={authModal.initialMode}
+        onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+        onAuthSuccess={handleAuthSuccess}
       />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />

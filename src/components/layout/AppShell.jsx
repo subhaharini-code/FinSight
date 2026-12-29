@@ -12,6 +12,11 @@ export function AppShell({
   onSearchChange,
   companies,
   onSelectCompany,
+  user = null,
+  isAuthenticated = false,
+  isAuthInitializing = false,
+  onOpenAuth = null,
+  onLogout = null,
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -35,6 +40,11 @@ export function AppShell({
           onNavigate={onNavigate}
           companies={companies}
           onSelectCompany={onSelectCompany}
+          user={user}
+          isAuthenticated={isAuthenticated}
+          isAuthInitializing={isAuthInitializing}
+          onOpenAuth={onOpenAuth}
+          onLogout={onLogout}
         />
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
@@ -48,7 +58,14 @@ export function AppShell({
               <span>·</span>
               <span>Corporate Financial Analysis &amp; Credit Risk Intelligence (Phase 7)</span>
             </div>
-            <DemoDataBadge label="LocalStorage Persisted · Sample Data Labeled" compact />
+            <DemoDataBadge
+              label={
+                isAuthenticated
+                  ? 'PostgreSQL Companies · Demo Mode Preserved'
+                  : 'LocalStorage Persisted · Sample Data Labeled'
+              }
+              compact
+            />
           </div>
         </footer>
       </div>
