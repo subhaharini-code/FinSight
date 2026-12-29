@@ -4,6 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
+from app.routers.auth import router as auth_router
+from app.routers.companies import router as companies_router
 from app.routers.health import router as health_router
 from app.schemas.common import RootResponse
 
@@ -16,7 +18,8 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "FinSight Corporate Financial Analysis & Credit Risk Intelligence API. "
-            "Phase 8A provides the PostgreSQL, SQLAlchemy 2.0, Alembic, and security foundation."
+            "Includes PostgreSQL foundation (Phase 8A), JWT Authentication (Phase 8B.1), "
+            "and user-isolated Company Management APIs (Phase 8B.2)."
         ),
         docs_url="/docs",
         redoc_url="/redoc",
@@ -32,6 +35,8 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(health_router)
+    application.include_router(auth_router)
+    application.include_router(companies_router)
 
     @application.get("/", response_model=RootResponse, tags=["Meta"])
     def read_root() -> RootResponse:
@@ -41,7 +46,7 @@ def create_app() -> FastAPI:
             environment=settings.environment,
             docs_url="/docs",
             health_url="/api/health",
-            message="FinSight Phase 8A backend is running.",
+            message="FinSight Phase 8B backend is running.",
         )
 
     return application
