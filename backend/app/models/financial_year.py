@@ -1,8 +1,9 @@
 """Financial Year record linking a Company to its 1:1 financial statements."""
 
+from datetime import date
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base, CreatedAtMixin
@@ -25,6 +26,8 @@ class FinancialYear(CreatedAtMixin, Base):
         index=True,
     )
     fiscal_year: Mapped[str] = mapped_column(String(32), nullable=False)
+    start_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     currency: Mapped[str] = mapped_column(String(16), nullable=False, default="INR_CR")
 
     # Relationships: 1 FinancialYear -> 1 of each statement
