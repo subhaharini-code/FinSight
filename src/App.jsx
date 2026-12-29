@@ -9,6 +9,8 @@ import { CompanyFormModal } from './components/companies/CompanyFormModal.jsx';
 import { FinancialYearFormModal } from './components/companies/FinancialYearFormModal.jsx';
 import { BackendFinancialYearModal } from './components/companies/BackendFinancialYearModal.jsx';
 import { LegacyFyMigrationModal } from './components/companies/LegacyFyMigrationModal.jsx';
+import { LegacyStmtMigrationModal } from './components/companies/LegacyStmtMigrationModal.jsx';
+import { LegacyScenarioMigrationModal } from './components/companies/LegacyScenarioMigrationModal.jsx';
 import { CsvImportModal } from './components/companies/CsvImportModal.jsx';
 import { LegacyMigrationModal } from './components/companies/LegacyMigrationModal.jsx';
 import { AuthModal } from './components/auth/AuthModal.jsx';
@@ -50,6 +52,25 @@ import {
   migrateLegacyFinancialYears,
 } from './services/financialYearMigration.js';
 import { createFinancialYearRepository } from './services/financialYearRepository.js';
+import { createStatementRepository } from './services/statementRepository.js';
+import { assembleBackendFyRecord } from './services/statementMapper.js';
+import { normalizeBackendFiscalYear } from './services/financialYearMapper.js';
+import {
+  buildStmtMigrationPlan,
+  loadStmtMigrationProgress,
+  migrateLegacyStatements,
+} from './services/statementMigration.js';
+import {
+  buildScenarioMigrationPlan,
+  loadScenarioMigrationProgress,
+  migrateLegacyScenarios,
+} from './services/scenarioMigration.js';
+import {
+  createScenarioRepository,
+  readLegacyLocalScenarios,
+} from './services/scenarioRepository.js';
+import { scenarioApi } from './services/scenarioApi.js';
+import { statementApi } from './services/statementApi.js';
 import { financialYearApi } from './services/financialYearApi.js';
 import { companyApi } from './services/companyApi.js';
 import { hydrateCompany } from './services/financialHydrator.js';
@@ -132,6 +153,31 @@ export default function App() {
   const [isMigratingFy, setIsMigratingFy] = useState(false);
   const [lastFyMigrationResult, setLastFyMigrationResult] = useState(null);
 
+  // Authenticated PostgreSQL Three-Statement state (strictly isolated per user & FY)
+  // Shape: { [`${companyId}:${fyId}`]: { incomeDto, balanceDto, cashFlowDto } }
+  const [authStatementsByFy, setAuthStatementsByFy] = useState({});
+  const [authStmtLoading, setAuthStmtLoading] = useState(false);
+  const [authStmtError, setAuthStmtError] = useState(null);
+  const [authStmtMutating, setAuthStmtMutating] = useState(false);
+  const [stmtMigrationModalOpen, setStmtMigrationModalOpen] = useState(false);
+  const [stmtMigrationProgress, setStmtMigrationProgress] = useState(() =>
+    loadStmtMigrationProgress(null)
+  );
+  const [isMigratingStmt, setIsMigratingStmt] = useState(false);
+  const [lastStmtMigrationResult, setLastStmtMigrationResult] = useState(null);
+
+  // Authenticated PostgreSQL Saved Scenarios state (strictly isolated per user & company)
+  const [authScenariosByCompany, setAuthScenariosByCompany] = useState({});
+  const [authScenariosLoading, setAuthScenariosLoading] = useState(false);
+  const [authScenariosError, setAuthScenariosError] = useState(null);
+  const [authScenariosMutating, setAuthScenariosMutating] = useState(false);
+  const [scenarioMigrationModalOpen, setScenarioMigrationModalOpen] = useState(false);
+  const [scenarioMigrationProgress, setScenarioMigrationProgress] = useState(() =>
+    loadScenarioMigrationProgress(null)
+  );
+  const [isMigratingScenarios, setIsMigratingScenarios] = useState(false);
+  const [lastScenarioMigrationResult, setLastScenarioMigrationResult] = useState(null);
+
   const authRepository = useMemo(() => {
     if (persistenceMode !== 'authenticated') return null;
     return createCompanyRepository({
@@ -146,6 +192,24 @@ export default function App() {
     return createFinancialYearRepository({
       mode: 'authenticated',
       api: financialYearApi,
+      userId: user.id,
+    });
+  }, [persistenceMode, user?.id]);
+
+  const authStmtRepository = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return createStatementRepository({
+      mode: 'authenticated',
+      api: statementApi,
+      userId: user.id,
+    });
+  }, [persistenceMode, user?.id]);
+
+  const authScenarioRepository = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return createScenarioRepository({
+      mode: 'authenticated',
+      api: scenarioApi,
       userId: user.id,
     });
   }, [persistenceMode, user?.id]);
@@ -218,6 +282,18 @@ export default function App() {
       setFyMigrationModalOpen(false);
       setLastFyMigrationResult(null);
       setFyMigrationProgress(loadFyMigrationProgress(null));
+      setAuthStatementsByFy({});
+      setAuthStmtError(null);
+      setAuthStmtLoading(false);
+      setStmtMigrationModalOpen(false);
+      setLastStmtMigrationResult(null);
+      setStmtMigrationProgress(loadStmtMigrationProgress(null));
+      setAuthScenariosByCompany({});
+      setAuthScenariosError(null);
+      setAuthScenariosLoading(false);
+      setScenarioMigrationModalOpen(false);
+      setLastScenarioMigrationResult(null);
+      setScenarioMigrationProgress(loadScenarioMigrationProgress(null));
       return undefined;
     }
 
@@ -232,6 +308,16 @@ export default function App() {
     setFyMigrationModalOpen(false);
     setLastFyMigrationResult(null);
     setFyMigrationProgress(loadFyMigrationProgress(authRepository.userId));
+    setAuthStatementsByFy({});
+    setAuthStmtError(null);
+    setStmtMigrationModalOpen(false);
+    setLastStmtMigrationResult(null);
+    setStmtMigrationProgress(loadStmtMigrationProgress(authRepository.userId));
+    setAuthScenariosByCompany({});
+    setAuthScenariosError(null);
+    setScenarioMigrationModalOpen(false);
+    setLastScenarioMigrationResult(null);
+    setScenarioMigrationProgress(loadScenarioMigrationProgress(authRepository.userId));
 
     const controller = new AbortController();
     loadAuthenticatedCompanies({ signal: controller.signal });
@@ -316,8 +402,193 @@ export default function App() {
     fyMigrationProgress,
   ]);
 
+  // Fetch PostgreSQL three statements for the active authenticated company across all its FYs
+  const loadStatementsForCompany = useCallback(
+    async (company, { signal } = {}) => {
+      if (persistenceMode !== 'authenticated' || !authFyRepository || !authStmtRepository || !company) {
+        return;
+      }
+      const expectedUserId = authStmtRepository.userId;
+      const backendCompanyId = company.backendId ?? company.id;
+      const companyKey = String(company.id);
+
+      setAuthStmtLoading(true);
+      setAuthStmtError(null);
+      try {
+        const fyList = await authFyRepository.listByCompany(backendCompanyId, { signal });
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthFyByCompany((prev) => ({ ...prev, [companyKey]: fyList }));
+
+        const results = await Promise.all(
+          fyList.map(async (fy) => {
+            const fyBackendId = fy.backendId ?? fy.id;
+            const bundle = await authStmtRepository.fetchAllForYear(backendCompanyId, fyBackendId, { signal });
+            return { fyKey: `${companyKey}:${String(fy.id)}`, bundle };
+          })
+        );
+        if (activeUserIdRef.current !== expectedUserId) return;
+
+        setAuthStatementsByFy((prev) => {
+          const next = { ...prev };
+          results.forEach(({ fyKey, bundle }) => {
+            next[fyKey] = bundle;
+          });
+          return next;
+        });
+      } catch (err) {
+        if (err?.isAborted) return;
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthStmtError(err?.message || 'Unable to load financial statements from PostgreSQL.');
+      } finally {
+        if (activeUserIdRef.current === expectedUserId) {
+          setAuthStmtLoading(false);
+        }
+      }
+    },
+    [persistenceMode, authFyRepository, authStmtRepository]
+  );
+
+  // Trigger statement hydration when viewing authenticated company across analysis/statement views
+  useEffect(() => {
+    if (persistenceMode !== 'authenticated' || !authSelectedId) return undefined;
+    const activeCo = authCompanies.find((c) => c.id === authSelectedId) || authCompanies[0];
+    if (!activeCo) return undefined;
+    const controller = new AbortController();
+    loadStatementsForCompany(activeCo, { signal: controller.signal });
+    return () => controller.abort();
+  }, [persistenceMode, authSelectedId, authCompanies.length, loadStatementsForCompany]);
+
   // Hydrate all companies into rich dashboard read-models
-  const companies = useMemo(() => rawCompanies.map(hydrateCompany), [rawCompanies]);
+  // Authenticated mode strictly uses server-fetched FY statements (NEVER stale localStorage!)
+  const companies = useMemo(() => {
+    if (persistenceMode !== 'authenticated') {
+      return rawCompanies.map(hydrateCompany);
+    }
+    return rawCompanies.map((company) => {
+      const companyKey = String(company.id);
+      const fyList = authFyByCompany[companyKey] || [];
+      const hydratedYears = fyList
+        .map((fy) => {
+          const bundle = authStatementsByFy[`${companyKey}:${String(fy.id)}`];
+          if (!bundle) return null;
+          return assembleBackendFyRecord({
+            financialYear: fy,
+            incomeDto: bundle.incomeDto,
+            balanceDto: bundle.balanceDto,
+            cashFlowDto: bundle.cashFlowDto,
+          });
+        })
+        .filter(Boolean);
+      return hydrateCompany({ ...company, financialYears: hydratedYears });
+    });
+  }, [persistenceMode, rawCompanies, authFyByCompany, authStatementsByFy]);
+
+  const activeStmtCompany = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return null;
+    return authCompanies.find((c) => c.id === authSelectedId) || authCompanies[0] || null;
+  }, [persistenceMode, authCompanies, authSelectedId]);
+
+  const stmtMigrationPlan = useMemo(() => {
+    if (persistenceMode !== 'authenticated' || !activeStmtCompany) return null;
+    const companyKey = String(activeStmtCompany.id);
+    const fyList = authFyByCompany[companyKey] || [];
+    const legacyMatch = findLegacyCompanyForBackend(
+      activeStmtCompany,
+      legacyCompanies,
+      migrationProgress.mapping
+    );
+    const existingByFy = {};
+    fyList.forEach((fy) => {
+      const fyId = fy.backendId ?? fy.id;
+      const b = authStatementsByFy[`${companyKey}:${String(fy.id)}`];
+      if (b) existingByFy[String(fyId)] = b;
+    });
+    return buildStmtMigrationPlan({
+      backendCompanyId: activeStmtCompany.backendId ?? activeStmtCompany.id,
+      backendFinancialYears: fyList,
+      legacyCompany: legacyMatch,
+      existingStatementsByFy: existingByFy,
+      progress: stmtMigrationProgress,
+    });
+  }, [
+    persistenceMode,
+    activeStmtCompany,
+    authFyByCompany,
+    legacyCompanies,
+    migrationProgress.mapping,
+    authStatementsByFy,
+    stmtMigrationProgress,
+  ]);
+
+  // Fetch PostgreSQL saved scenarios for the active authenticated company
+  const loadScenariosForCompany = useCallback(
+    async (company, { signal } = {}) => {
+      if (persistenceMode !== 'authenticated' || !authScenarioRepository || !company) return;
+      const expectedUserId = authScenarioRepository.userId;
+      const backendCompanyId = company.backendId ?? company.id;
+      const companyKey = String(company.id);
+
+      setAuthScenariosLoading(true);
+      setAuthScenariosError(null);
+      try {
+        const list = await authScenarioRepository.listByCompany(backendCompanyId, { signal });
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthScenariosByCompany((prev) => ({ ...prev, [companyKey]: list }));
+      } catch (err) {
+        if (err?.isAborted) return;
+        if (activeUserIdRef.current !== expectedUserId) return;
+        setAuthScenariosError(err?.message || 'Unable to load saved scenarios from PostgreSQL.');
+      } finally {
+        if (activeUserIdRef.current === expectedUserId) {
+          setAuthScenariosLoading(false);
+        }
+      }
+    },
+    [persistenceMode, authScenarioRepository]
+  );
+
+  useEffect(() => {
+    if (persistenceMode !== 'authenticated' || !activeStmtCompany || activePage !== 'scenario-simulator') {
+      return undefined;
+    }
+    const controller = new AbortController();
+    loadScenariosForCompany(activeStmtCompany, { signal: controller.signal });
+    return () => controller.abort();
+  }, [persistenceMode, activePage, activeStmtCompany?.id, loadScenariosForCompany]);
+
+  const activeBackendScenarios = useMemo(() => {
+    if (persistenceMode !== 'authenticated' || !activeStmtCompany) return [];
+    return authScenariosByCompany[String(activeStmtCompany.id)] || [];
+  }, [persistenceMode, activeStmtCompany, authScenariosByCompany]);
+
+  const legacyScenarios = useMemo(() => {
+    if (persistenceMode !== 'authenticated') return [];
+    return readLegacyLocalScenarios();
+  }, [persistenceMode, scenarioMigrationModalOpen]);
+
+  const scenarioMigrationPlan = useMemo(() => {
+    if (persistenceMode !== 'authenticated' || !activeStmtCompany) return null;
+    const legacyMatch = findLegacyCompanyForBackend(
+      activeStmtCompany,
+      legacyCompanies,
+      migrationProgress.mapping
+    );
+    return buildScenarioMigrationPlan({
+      backendCompanyId: activeStmtCompany.backendId ?? activeStmtCompany.id,
+      legacyCompanyId: legacyMatch?.id || null,
+      legacyScenarios,
+      backendScenarios: activeBackendScenarios,
+      progress: scenarioMigrationProgress,
+    });
+  }, [
+    persistenceMode,
+    activeStmtCompany,
+    legacyCompanies,
+    migrationProgress.mapping,
+    legacyScenarios,
+    activeBackendScenarios,
+    scenarioMigrationProgress,
+  ]);
 
   const selectedCompany = useMemo(() => {
     if (companies.length === 0) return null;
@@ -603,6 +874,132 @@ export default function App() {
     }
   };
 
+  // CRUD: Authenticated PostgreSQL Saved Scenarios (assumptions only — never modifies statements)
+  const handleCreateBackendScenario = async (company, input) => {
+    if (persistenceMode !== 'authenticated' || !authScenarioRepository) return null;
+    if (authScenariosMutating) return null;
+    const backendCompanyId = company.backendId ?? company.id;
+    const key = String(company.id);
+
+    setAuthScenariosMutating(true);
+    try {
+      const created = await authScenarioRepository.create(backendCompanyId, input);
+      setAuthScenariosByCompany((prev) => ({
+        ...prev,
+        [key]: [created, ...(prev[key] || [])],
+      }));
+      showToast(`Saved scenario "${created.name}" to PostgreSQL.`, 'Scenario Saved');
+      return created;
+    } catch (err) {
+      showToast(err?.message || 'Unable to save scenario.', 'Save Failed', 'error');
+      throw err;
+    } finally {
+      setAuthScenariosMutating(false);
+    }
+  };
+
+  const handleUpdateBackendScenario = async (company, scenario, patch) => {
+    if (persistenceMode !== 'authenticated' || !authScenarioRepository) return null;
+    if (authScenariosMutating) return null;
+    const backendCompanyId = company.backendId ?? company.id;
+    const scenarioId = scenario.backendId ?? scenario.id;
+    const key = String(company.id);
+
+    setAuthScenariosMutating(true);
+    try {
+      const updated = await authScenarioRepository.update(backendCompanyId, scenarioId, patch);
+      setAuthScenariosByCompany((prev) => ({
+        ...prev,
+        [key]: (prev[key] || []).map((row) =>
+          String(row.id) === String(updated.id) ? updated : row
+        ),
+      }));
+      showToast(`Updated scenario "${updated.name}".`, 'Scenario Updated');
+      return updated;
+    } catch (err) {
+      showToast(err?.message || 'Unable to update scenario.', 'Update Failed', 'error');
+      throw err;
+    } finally {
+      setAuthScenariosMutating(false);
+    }
+  };
+
+  const requestDeleteBackendScenario = (company, scenario) => {
+    if (persistenceMode !== 'authenticated' || !authScenarioRepository) return;
+    setConfirmState({
+      open: true,
+      title: `Delete "${scenario.name}"?`,
+      message: `Remove saved scenario "${scenario.name}" from "${company.name}" in PostgreSQL? Actual financial statements will not be affected.`,
+      confirmLabel: 'Delete Scenario',
+      onConfirm: async () => {
+        if (authScenariosMutating) return;
+        setAuthScenariosMutating(true);
+        try {
+          const backendCompanyId = company.backendId ?? company.id;
+          const scenarioId = scenario.backendId ?? scenario.id;
+          const key = String(company.id);
+          await authScenarioRepository.remove(backendCompanyId, scenarioId);
+          setAuthScenariosByCompany((prev) => ({
+            ...prev,
+            [key]: (prev[key] || []).filter((row) => String(row.id) !== String(scenario.id)),
+          }));
+          showToast(`Deleted scenario "${scenario.name}".`, 'Scenario Deleted', 'info');
+        } catch (err) {
+          showToast(err?.message || 'Unable to delete scenario.', 'Delete Failed', 'error');
+        } finally {
+          setAuthScenariosMutating(false);
+        }
+      },
+    });
+  };
+
+  const handleConfirmScenarioMigration = async (selectedMapKeys) => {
+    if (
+      persistenceMode !== 'authenticated' ||
+      !user?.id ||
+      !activeStmtCompany ||
+      !scenarioMigrationPlan ||
+      isMigratingScenarios
+    ) {
+      return;
+    }
+    const key = String(activeStmtCompany.id);
+    setIsMigratingScenarios(true);
+    try {
+      const result = await migrateLegacyScenarios({
+        userId: user.id,
+        selectedMapKeys,
+        planItems: scenarioMigrationPlan.items,
+        backendScenarios: activeBackendScenarios,
+        scenarioApi,
+      });
+      setScenarioMigrationProgress(result.progress);
+      setLastScenarioMigrationResult(result);
+      if (result.createdModels.length > 0) {
+        setAuthScenariosByCompany((prev) => ({
+          ...prev,
+          [key]: [...result.createdModels, ...(prev[key] || [])],
+        }));
+      }
+      if (result.failed.length === 0) {
+        showToast(
+          `Imported ${result.migrated.length} scenario(s)${
+            result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : ''
+          }. Original localStorage data preserved.`,
+          'Scenarios Imported'
+        );
+      } else {
+        showToast(
+          `${result.migrated.length} imported, ${result.failed.length} failed. Retry safely anytime.`,
+          'Partial Import',
+          'error'
+        );
+      }
+    } finally {
+      setIsMigratingScenarios(false);
+    }
+  };
+
   // CRUD: Financial Years (offline demo mode)
   const handleSaveFinancialYear = (values, originalYear) => {
     if (!fyModal.company) return;
@@ -618,14 +1015,62 @@ export default function App() {
     );
   };
 
-  // CRUD: Phase 3 Full Three Financial Statements (offline demo mode until Phase 8C.4)
-  const handleSaveThreeStatement = (companyId, formState, originalYear) => {
-    if (persistenceMode === 'authenticated') {
-      showToast(
-        'Financial statement backend sync arrives in a later phase.',
-        'Demo Mode Only',
-        'info'
-      );
+  // CRUD: Phase 3 / 8C.5 Full Three Financial Statements
+  const handleSaveThreeStatement = async (companyId, formState, originalYear) => {
+    if (persistenceMode === 'authenticated' && authFyRepository && authStmtRepository) {
+      if (authStmtMutating) return;
+      const targetCompany = authCompanies.find((c) => String(c.id) === String(companyId));
+      if (!targetCompany) throw new Error('Company not found in authenticated session.');
+      const backendCompanyId = targetCompany.backendId ?? targetCompany.id;
+      const companyKey = String(targetCompany.id);
+      const normalizedFy = normalizeBackendFiscalYear(formState.year);
+
+      setAuthStmtMutating(true);
+      try {
+        // Match existing backend FY (or create FY metadata if user added a new FY label)
+        const existingYears = authFyByCompany[companyKey] || [];
+        let targetFy = existingYears.find((fy) => {
+          try {
+            return normalizeBackendFiscalYear(fy.fiscalYear || fy.year) === normalizedFy;
+          } catch {
+            return false;
+          }
+        });
+        if (!targetFy) {
+          targetFy = await authFyRepository.create(backendCompanyId, {
+            fiscalYear: normalizedFy,
+            startDate: null,
+            endDate: null,
+            currency: 'INR_CR',
+          });
+          setAuthFyByCompany((prev) => ({
+            ...prev,
+            [companyKey]: [...(prev[companyKey] || []), targetFy].sort((a, b) =>
+              String(a.fiscalYear).localeCompare(String(b.fiscalYear))
+            ),
+          }));
+        }
+
+        const fyBackendId = targetFy.backendId ?? targetFy.id;
+        const bundle = await authStmtRepository.upsertAllForYear(
+          backendCompanyId,
+          fyBackendId,
+          formState
+        );
+        setAuthStatementsByFy((prev) => ({
+          ...prev,
+          [`${companyKey}:${String(targetFy.id)}`]: bundle,
+        }));
+        showToast(
+          `Saved Three Statements (${normalizedFy}) for ${targetCompany.shortName} in PostgreSQL.`,
+          'Statements Saved'
+        );
+      } catch (err) {
+        showToast(err?.message || 'Unable to save statements to PostgreSQL.', 'Save Failed', 'error');
+        throw err;
+      } finally {
+        setAuthStmtMutating(false);
+      }
       return;
     }
     setDemoRawCompanies((prev) =>
@@ -639,6 +1084,108 @@ export default function App() {
         : `Added Three Statements (${formState.year}) for ${targetName}.`,
       'Statements Saved'
     );
+  };
+
+  // Delete an individual statement (IS / BS / CF) in authenticated PostgreSQL mode
+  const requestDeleteStatement = (company, fyRecord, section) => {
+    if (persistenceMode !== 'authenticated' || !authStmtRepository) return;
+    const sectionLabel =
+      section === 'income'
+        ? 'Income Statement'
+        : section === 'balance'
+        ? 'Balance Sheet'
+        : 'Cash Flow Statement';
+    setConfirmState({
+      open: true,
+      title: `Delete ${sectionLabel}?`,
+      message: `Remove the ${sectionLabel} for ${fyRecord.year} (${company.name}) from PostgreSQL? The other statements and financial year record will remain untouched.`,
+      confirmLabel: 'Delete Statement',
+      onConfirm: async () => {
+        if (authStmtMutating) return;
+        setAuthStmtMutating(true);
+        try {
+          const backendCompanyId = company.backendId ?? company.id;
+          const fyId = fyRecord.backendId ?? fyRecord.id;
+          const key = `${String(company.id)}:${String(fyId)}`;
+          if (section === 'income') {
+            await authStmtRepository.deleteIncome(backendCompanyId, fyId);
+          } else if (section === 'balance') {
+            await authStmtRepository.deleteBalance(backendCompanyId, fyId);
+          } else {
+            await authStmtRepository.deleteCashFlow(backendCompanyId, fyId);
+          }
+          setAuthStatementsByFy((prev) => {
+            const curr = prev[key] || { incomeDto: null, balanceDto: null, cashFlowDto: null };
+            const field =
+              section === 'income'
+                ? 'incomeDto'
+                : section === 'balance'
+                ? 'balanceDto'
+                : 'cashFlowDto';
+            return { ...prev, [key]: { ...curr, [field]: null } };
+          });
+          showToast(`Deleted ${sectionLabel} for ${fyRecord.year}.`, 'Statement Deleted', 'info');
+        } catch (err) {
+          showToast(err?.message || 'Unable to delete statement.', 'Delete Failed', 'error');
+        } finally {
+          setAuthStmtMutating(false);
+        }
+      },
+    });
+  };
+
+  // Explicit Legacy localStorage -> PostgreSQL Three-Statement migration
+  const handleConfirmStmtMigration = async (selectedMapKeys) => {
+    if (
+      persistenceMode !== 'authenticated' ||
+      !user?.id ||
+      !activeStmtCompany ||
+      !stmtMigrationPlan ||
+      isMigratingStmt
+    ) {
+      return;
+    }
+    const companyKey = String(activeStmtCompany.id);
+    setIsMigratingStmt(true);
+    try {
+      const result = await migrateLegacyStatements({
+        userId: user.id,
+        selectedMapKeys,
+        planItems: stmtMigrationPlan.items,
+        statementApi,
+      });
+      setStmtMigrationProgress(result.progress);
+      setLastStmtMigrationResult(result);
+      if (Object.keys(result.updatedByFy).length > 0) {
+        setAuthStatementsByFy((prev) => {
+          const next = { ...prev };
+          Object.entries(result.updatedByFy).forEach(([fyId, patch]) => {
+            const key = `${companyKey}:${String(fyId)}`;
+            next[key] = {
+              ...(next[key] || { incomeDto: null, balanceDto: null, cashFlowDto: null }),
+              ...patch,
+            };
+          });
+          return next;
+        });
+      }
+      if (result.failed.length === 0) {
+        showToast(
+          `Imported ${result.migrated.length} statement(s)${
+            result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : ''
+          }. Original localStorage data preserved.`,
+          'Statements Imported'
+        );
+      } else {
+        showToast(
+          `${result.migrated.length} imported, ${result.failed.length} failed. Retry safely anytime.`,
+          'Partial Import',
+          'error'
+        );
+      }
+    } finally {
+      setIsMigratingStmt(false);
+    }
   };
 
   const requestDeleteFinancialYear = (company, fy) => {
@@ -837,6 +1384,23 @@ export default function App() {
             selectedCompany={selectedCompany}
             onSelectCompany={setSelectedCompanyId}
             onSaveThreeStatement={handleSaveThreeStatement}
+            persistenceMode={persistenceMode}
+            isLoading={persistenceMode === 'authenticated' && authStmtLoading}
+            error={persistenceMode === 'authenticated' ? authStmtError : null}
+            isMutating={persistenceMode === 'authenticated' && authStmtMutating}
+            onRetry={
+              persistenceMode === 'authenticated' && activeStmtCompany
+                ? () => loadStatementsForCompany(activeStmtCompany)
+                : null
+            }
+            onDeleteStatement={
+              persistenceMode === 'authenticated' ? requestDeleteStatement : null
+            }
+            legacyStmtMigrationCount={stmtMigrationPlan?.pendingCount || 0}
+            onOpenStmtMigration={() => {
+              setLastStmtMigrationResult(null);
+              setStmtMigrationModalOpen(true);
+            }}
           />
         );
       case 'ratio-analysis':
@@ -865,6 +1429,30 @@ export default function App() {
             companies={companies}
             selectedCompany={selectedCompany}
             onSelectCompany={setSelectedCompanyId}
+            persistenceMode={persistenceMode}
+            backendScenarios={activeBackendScenarios}
+            isScenariosLoading={persistenceMode === 'authenticated' && authScenariosLoading}
+            scenariosError={persistenceMode === 'authenticated' ? authScenariosError : null}
+            isScenariosMutating={persistenceMode === 'authenticated' && authScenariosMutating}
+            onRetryScenarios={
+              persistenceMode === 'authenticated' && activeStmtCompany
+                ? () => loadScenariosForCompany(activeStmtCompany)
+                : null
+            }
+            onCreateScenario={
+              persistenceMode === 'authenticated' ? handleCreateBackendScenario : null
+            }
+            onUpdateScenario={
+              persistenceMode === 'authenticated' ? handleUpdateBackendScenario : null
+            }
+            onDeleteScenario={
+              persistenceMode === 'authenticated' ? requestDeleteBackendScenario : null
+            }
+            legacyScenarioMigrationCount={scenarioMigrationPlan?.pendingCount || 0}
+            onOpenScenarioMigration={() => {
+              setLastScenarioMigrationResult(null);
+              setScenarioMigrationModalOpen(true);
+            }}
           />
         );
       case 'reports':
@@ -962,6 +1550,26 @@ export default function App() {
         isMigrating={isMigratingFy}
         lastResult={lastFyMigrationResult}
         onConfirmMigrate={handleConfirmFyMigration}
+      />
+
+      <LegacyStmtMigrationModal
+        open={stmtMigrationModalOpen}
+        onClose={() => setStmtMigrationModalOpen(false)}
+        companyName={activeStmtCompany?.name || ''}
+        plan={stmtMigrationPlan}
+        isMigrating={isMigratingStmt}
+        lastResult={lastStmtMigrationResult}
+        onConfirmMigrate={handleConfirmStmtMigration}
+      />
+
+      <LegacyScenarioMigrationModal
+        open={scenarioMigrationModalOpen}
+        onClose={() => setScenarioMigrationModalOpen(false)}
+        companyName={activeStmtCompany?.name || ''}
+        plan={scenarioMigrationPlan}
+        isMigrating={isMigratingScenarios}
+        lastResult={lastScenarioMigrationResult}
+        onConfirmMigrate={handleConfirmScenarioMigration}
       />
 
       <CsvImportModal

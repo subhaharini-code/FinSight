@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   BookOpen,
   Calendar,
   ChevronDown,
+  Database,
   FileSpreadsheet,
   Pencil,
   Plus,
+  RefreshCw,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { CompanySelector } from '../components/common/CompanySelector.jsx';
 import { DemoDataBadge } from '../components/common/DemoDataBadge.jsx';
@@ -37,6 +41,14 @@ export function FinancialStatementsPage({
   selectedCompany,
   onSelectCompany,
   onSaveThreeStatement,
+  persistenceMode = 'demo',
+  isLoading = false,
+  error = null,
+  isMutating = false,
+  onRetry = null,
+  onDeleteStatement = null,
+  legacyStmtMigrationCount = 0,
+  onOpenStmtMigration = null,
 }) {
   const [activeTab, setActiveTab] = useState('income');
   const [selectedYears, setSelectedYears] = useState([]);
@@ -288,13 +300,20 @@ export function FinancialStatementsPage({
         <div className="relative z-10 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <DemoDataBadge
-                label={
-                  selectedCompany.isIllustrative
-                    ? 'Illustrative · Unaudited Demo Data (₹ Cr)'
-                    : 'Management Entry · Unaudited (₹ Cr)'
-                }
-              />
+              {persistenceMode === 'authenticated' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-sage-soft border border-sage-border px-2.5 py-0.5 text-[11px] font-bold text-sage">
+                  <Database className="h-3 w-3" />
+                  PostgreSQL · Synced (₹ Cr)
+                </span>
+              ) : (
+                <DemoDataBadge
+                  label={
+                    selectedCompany.isIllustrative
+                      ? 'Illustrative · Unaudited Demo Data (₹ Cr)'
+                      : 'Management Entry · Unaudited (₹ Cr)'
+                  }
+                />
+              )}
               <span className="inline-flex items-center gap-1 rounded-full bg-ivory-200 border border-sand px-2.5 py-0.5 text-[11px] font-bold text-espresso-700">
                 <Sparkles className="h-3 w-3 text-copper-600" />
                 Phase 3 · Three Statements
@@ -312,17 +331,44 @@ export function FinancialStatementsPage({
               selectedCompany={selectedCompany}
               onSelect={onSelectCompany}
             />
+            {persistenceMode === 'authenticated' && legacyStmtMigrationCount > 0 && onOpenStmtMigration && (
+              <ActionButton
+                variant="secondary"
+                onClick={onOpenStmtMigration}
+                disabled={isMutating}
+                className="text-xs py-2.5"
+              >
+                <Database className="h-3.5 w-3.5" />
+                Import Local ({legacyStmtMigrationCount})
+              </ActionButton>
+            )}
             {latestModel && (
               <ActionButton
                 variant="secondary"
                 onClick={() => openEditYearEditor(latestModel.year)}
+                disabled={isMutating}
                 className="text-xs py-2.5"
               >
                 <Pencil className="h-3.5 w-3.5" />
                 Edit {latestModel.year}
               </ActionButton>
             )}
-            <ActionButton onClick={openNewYearEditor} className="text-xs py-2.5">
+            {persistenceMode === 'authenticated' && latestModel && onDeleteStatement && (
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => {
+                  const rawRec = (selectedCompany.financialYears || []).find((fy) => fy.year === latestModel.year);
+                  if (rawRec) onDeleteStatement(selectedCompany, rawRec, activeTab);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-terracotta-border bg-terracotta-soft px-3 py-2.5 text-xs font-bold text-terracotta hover:brightness-95 transition-all disabled:opacity-50"
+                title={`Delete ${TABS.find((t) => t.id === activeTab)?.label || 'statement'} for ${latestModel.year}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete {activeTab === 'income' ? 'IS' : activeTab === 'balance' ? 'BS' : 'CF'}
+              </button>
+            )}
+            <ActionButton onClick={openNewYearEditor} disabled={isMutating} className="text-xs py-2.5">
               <Plus className="h-4 w-4" />
               Add FY Statements
             </ActionButton>
@@ -330,7 +376,28 @@ export function FinancialStatementsPage({
         </div>
       </motion.section>
 
-      {allModels.length === 0 ? (
+      {persistenceMode === 'authenticated' && error && (
+        <div className="rounded-2xl border border-terracotta-border bg-terracotta-soft px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-2 text-xs font-semibold text-terracotta">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error} — demo data is never substituted.</span>
+          </div>
+          {onRetry && (
+            <ActionButton variant="secondary" onClick={onRetry} className="text-xs py-1.5 shrink-0">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </ActionButton>
+          )}
+        </div>
+      )}
+
+      {persistenceMode === 'authenticated' && isLoading ? (
+        <div className="rounded-3xl card-surface p-12 text-center space-y-3">
+          <RefreshCw className="mx-auto h-7 w-7 text-copper-600 animate-spin" />
+          <h3 className="text-base font-bold text-espresso">Loading statements from PostgreSQL...</h3>
+          <p className="text-sm text-taupe">Fetching Income Statement, Balance Sheet, and Cash Flow records.</p>
+        </div>
+      ) : allModels.length === 0 ? (
         <div className="rounded-3xl card-surface p-12 text-center space-y-4">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-copper-50 border border-copper-200 text-copper-600">
             <FileSpreadsheet className="h-7 w-7" />
@@ -339,11 +406,21 @@ export function FinancialStatementsPage({
             No financial statements recorded for {selectedCompany.shortName}
           </h3>
           <p className="text-sm text-taupe max-w-md mx-auto">
-            Create your first complete three-statement financial year record to unlock waterfall formulas, the balance equilibrium scale, and cash reconciliation.
+            {persistenceMode === 'authenticated'
+              ? 'Enter three-statement figures for an existing financial year in PostgreSQL (or import matching local records).'
+              : 'Create your first complete three-statement financial year record to unlock waterfall formulas, the balance equilibrium scale, and cash reconciliation.'}
           </p>
-          <ActionButton onClick={openNewYearEditor}>
-            <Plus className="h-4 w-4" /> Add Three-Statement FY
-          </ActionButton>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <ActionButton onClick={openNewYearEditor}>
+              <Plus className="h-4 w-4" /> Add Three-Statement FY
+            </ActionButton>
+            {persistenceMode === 'authenticated' && legacyStmtMigrationCount > 0 && onOpenStmtMigration && (
+              <ActionButton variant="secondary" onClick={onOpenStmtMigration}>
+                <Database className="h-4 w-4" />
+                Import Local ({legacyStmtMigrationCount})
+              </ActionButton>
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -528,6 +605,7 @@ export function FinancialStatementsPage({
         existingYears={selectedCompany.financialYears || []}
         initialYearRecord={editorState.record}
         priorClosingCash={priorClosingCash}
+        persistenceMode={persistenceMode}
         onSave={(form, origYear) => onSaveThreeStatement?.(selectedCompany.id, form, origYear)}
       />
     </div>

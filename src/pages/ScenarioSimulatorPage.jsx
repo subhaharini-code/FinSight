@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -11,8 +11,11 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Database,
   Pencil,
+  RefreshCw,
   RotateCcw,
+  Save,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -48,6 +51,7 @@ import {
   loadSavedScenarios,
   renameSavedScenario,
 } from '../services/scenarioRepository.js';
+import { normalizeBackendFiscalYear } from '../services/financialYearMapper.js';
 import { formatCr } from '../utils/threeStatements.js';
 
 const SLIDER_DEFS = [
@@ -61,15 +65,34 @@ const SLIDER_DEFS = [
   { key: 'capexChangePct', label: 'Capital Expenditure (CapEx)', min: -50, max: 80, step: 2, unit: '%' },
 ];
 
-export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectCompany }) {
+export function ScenarioSimulatorPage({
+  companies,
+  selectedCompany,
+  onSelectCompany,
+  persistenceMode = 'demo',
+  backendScenarios = [],
+  isScenariosLoading = false,
+  scenariosError = null,
+  isScenariosMutating = false,
+  onRetryScenarios = null,
+  onCreateScenario = null,
+  onUpdateScenario = null,
+  onDeleteScenario = null,
+  legacyScenarioMigrationCount = 0,
+  onOpenScenarioMigration = null,
+}) {
+  const isAuthenticatedMode = persistenceMode === 'authenticated';
   const [selectedYear, setSelectedYear] = useState('');
   const [activePreset, setActivePreset] = useState('base');
   const [inputs, setInputs] = useState({ ...DEFAULT_SCENARIO_INPUTS });
   const [savedScenarios, setSavedScenarios] = useState(() => loadSavedScenarios());
   const [saveName, setSaveName] = useState('');
+  const [saveError, setSaveError] = useState(null);
+  const [loadedScenarioId, setLoadedScenarioId] = useState(null);
   const [editingScenarioId, setEditingScenarioId] = useState(null);
   const [editingName, setEditingName] = useState('');
   const [assumptionsOpen, setAssumptionsOpen] = useState(false);
+  const actionLockRef = useRef(false);
 
   const financialYears = selectedCompany?.financialYears || [];
   const yearLabels = useMemo(() => financialYears.map((fy) => fy.year), [financialYears]);
@@ -81,6 +104,13 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
       setSelectedYear('');
     }
   }, [selectedCompany?.id, yearLabels.join('|'), selectedYear]);
+
+  // Clear loaded scenario reference when switching company or persistence mode
+  useEffect(() => {
+    setLoadedScenarioId(null);
+    setEditingScenarioId(null);
+    setSaveError(null);
+  }, [selectedCompany?.id, persistenceMode]);
 
   const activeIndex = financialYears.findIndex((fy) => fy.year === selectedYear);
   const fyRecord = activeIndex >= 0 ? financialYears[activeIndex] : financialYears[financialYears.length - 1] || null;
@@ -98,14 +128,18 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
   );
 
   const companySaved = useMemo(
-    () => savedScenarios.filter((s) => s.companyId === selectedCompany?.id),
-    [savedScenarios, selectedCompany?.id]
+    () =>
+      isAuthenticatedMode
+        ? backendScenarios
+        : savedScenarios.filter((s) => s.companyId === selectedCompany?.id),
+    [isAuthenticatedMode, backendScenarios, savedScenarios, selectedCompany?.id]
   );
 
   const applyPreset = (presetId) => {
     const preset = SCENARIO_PRESETS[presetId];
     if (!preset) return;
     setActivePreset(presetId);
+    setLoadedScenarioId(null);
     setInputs({ ...preset.inputs });
   };
 
@@ -116,10 +150,49 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
     setInputs((prev) => ({ ...prev, [key]: parsed }));
   };
 
-  const handleSaveScenario = (e) => {
+  const matchYearLabel = (targetLabel) => {
+    if (!targetLabel) return null;
+    if (yearLabels.includes(targetLabel)) return targetLabel;
+    try {
+      const targetNorm = normalizeBackendFiscalYear(targetLabel);
+      return (
+        yearLabels.find((yr) => {
+          try {
+            return normalizeBackendFiscalYear(yr) === targetNorm;
+          } catch {
+            return false;
+          }
+        }) || null
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const handleSaveScenario = async (e) => {
     e.preventDefault();
-    if (!selectedCompany || !fyRecord) return;
+    if (!selectedCompany || !fyRecord || actionLockRef.current || isScenariosMutating) return;
     const label = saveName.trim() || `Custom ${new Date().toLocaleDateString('en-IN')}`;
+    setSaveError(null);
+
+    if (isAuthenticatedMode && onCreateScenario) {
+      actionLockRef.current = true;
+      try {
+        const created = await onCreateScenario(selectedCompany, {
+          name: label,
+          year: fyRecord.year,
+          inputs,
+        });
+        setSaveName('');
+        if (created?.id) setLoadedScenarioId(created.id);
+      } catch (err) {
+        setSaveError(err?.message || 'Unable to save scenario to PostgreSQL.');
+      } finally {
+        actionLockRef.current = false;
+      }
+      return;
+    }
+
     const { list } = createSavedScenario({
       companyId: selectedCompany.id,
       year: fyRecord.year,
@@ -130,19 +203,58 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
     setSaveName('');
   };
 
-  const handleRenameConfirm = (id) => {
+  const handleUpdateLoadedAssumptions = async (scn) => {
+    if (!isAuthenticatedMode || !onUpdateScenario || !selectedCompany || actionLockRef.current || isScenariosMutating) {
+      return;
+    }
+    setSaveError(null);
+    actionLockRef.current = true;
+    try {
+      await onUpdateScenario(selectedCompany, scn, {
+        year: fyRecord?.year || scn.year,
+        inputs,
+      });
+    } catch (err) {
+      setSaveError(err?.message || 'Unable to update scenario assumptions.');
+    } finally {
+      actionLockRef.current = false;
+    }
+  };
+
+  const handleRenameConfirm = async (scn) => {
     if (!editingName.trim()) {
       setEditingScenarioId(null);
       return;
     }
-    const list = renameSavedScenario(id, editingName);
+    if (isAuthenticatedMode && onUpdateScenario && selectedCompany) {
+      if (actionLockRef.current || isScenariosMutating) return;
+      setSaveError(null);
+      actionLockRef.current = true;
+      try {
+        await onUpdateScenario(selectedCompany, scn, { name: editingName.trim() });
+        setEditingScenarioId(null);
+        setEditingName('');
+      } catch (err) {
+        setSaveError(err?.message || 'Unable to rename scenario.');
+      } finally {
+        actionLockRef.current = false;
+      }
+      return;
+    }
+    const list = renameSavedScenario(scn.id, editingName);
     setSavedScenarios(list);
     setEditingScenarioId(null);
     setEditingName('');
   };
 
-  const handleDeleteScenario = (id) => {
-    setSavedScenarios(deleteSavedScenario(id));
+  const handleDeleteScenario = (scn) => {
+    if (isAuthenticatedMode && onDeleteScenario && selectedCompany) {
+      onDeleteScenario(selectedCompany, scn);
+      if (loadedScenarioId === scn.id) setLoadedScenarioId(null);
+      return;
+    }
+    setSavedScenarios(deleteSavedScenario(scn.id));
+    if (loadedScenarioId === scn.id) setLoadedScenarioId(null);
   };
 
   if (!selectedCompany || !fyRecord) {
@@ -361,95 +473,174 @@ export function ScenarioSimulatorPage({ companies, selectedCompany, onSelectComp
 
               {/* Save / Reload / Rename / Delete Custom Scenarios */}
               <div className="rounded-3xl card-surface p-5 space-y-4">
-                <div className="flex items-center gap-2">
-                  <BookmarkPlus className="h-4 w-4 text-copper-600" />
-                  <h3 className="text-sm font-bold text-espresso">Saved Scenarios (LocalStorage)</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookmarkPlus className="h-4 w-4 text-copper-600" />
+                    <h3 className="text-sm font-bold text-espresso">
+                      {isAuthenticatedMode ? 'Saved Scenarios (PostgreSQL)' : 'Saved Scenarios (LocalStorage)'}
+                    </h3>
+                  </div>
+                  {isAuthenticatedMode && legacyScenarioMigrationCount > 0 && onOpenScenarioMigration && (
+                    <button
+                      type="button"
+                      onClick={onOpenScenarioMigration}
+                      disabled={isScenariosMutating}
+                      className="inline-flex items-center gap-1 rounded-full border border-copper-200 bg-copper-50 px-2.5 py-0.5 text-[10.5px] font-bold text-copper-700 hover:bg-copper-100 disabled:opacity-50"
+                    >
+                      <Database className="h-3 w-3" />
+                      Import ({legacyScenarioMigrationCount})
+                    </button>
+                  )}
                 </div>
+
+                {isAuthenticatedMode && scenariosError && (
+                  <div className="rounded-xl border border-terracotta-border bg-terracotta-soft px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-terracotta">
+                    <span className="truncate">{scenariosError}</span>
+                    {onRetryScenarios && (
+                      <button
+                        type="button"
+                        onClick={onRetryScenarios}
+                        className="inline-flex items-center gap-1 rounded-lg border border-terracotta-border bg-ivory-50 px-2 py-0.5 text-[10.5px] font-bold text-terracotta shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <form onSubmit={handleSaveScenario} className="flex gap-2">
                   <input
                     type="text"
                     value={saveName}
-                    onChange={(e) => setSaveName(e.target.value)}
+                    disabled={isScenariosMutating}
+                    onChange={(e) => {
+                      setSaveName(e.target.value);
+                      if (saveError) setSaveError(null);
+                    }}
                     placeholder="Scenario name (e.g., Rate Hike 2027)..."
-                    className="flex-1 rounded-xl border border-sand bg-ivory-50 px-3 py-2 text-xs text-espresso placeholder:text-taupe-light focus:border-copper-400 focus:outline-none"
+                    className="flex-1 rounded-xl border border-sand bg-ivory-50 px-3 py-2 text-xs text-espresso placeholder:text-taupe-light focus:border-copper-400 focus:outline-none disabled:opacity-60"
                   />
-                  <ActionButton type="submit" className="text-xs py-2 px-3.5 whitespace-nowrap">
-                    Save
+                  <ActionButton
+                    type="submit"
+                    disabled={isScenariosMutating}
+                    className="text-xs py-2 px-3.5 whitespace-nowrap"
+                  >
+                    {isScenariosMutating ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      'Save'
+                    )}
                   </ActionButton>
                 </form>
 
-                {companySaved.length === 0 ? (
+                {saveError && (
+                  <p className="text-[11px] font-semibold text-terracotta">{saveError}</p>
+                )}
+
+                {isAuthenticatedMode && isScenariosLoading ? (
+                  <div className="py-5 text-center text-xs text-taupe flex items-center justify-center gap-2">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-copper-600" />
+                    Loading saved scenarios...
+                  </div>
+                ) : companySaved.length === 0 ? (
                   <p className="text-xs text-taupe italic">
                     No saved scenarios yet for {selectedCompany.shortName}.
                   </p>
                 ) : (
                   <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {companySaved.map((scn) => (
-                      <div
-                        key={scn.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-ivory-200/70 border border-sand px-3 py-2 text-xs"
-                      >
-                        {editingScenarioId === scn.id ? (
-                          <div className="flex items-center gap-1.5 flex-1">
-                            <input
-                              type="text"
-                              value={editingName}
-                              onChange={(e) => setEditingName(e.target.value)}
-                              className="flex-1 rounded-lg border border-copper-300 bg-ivory-50 px-2 py-1 text-xs font-semibold text-espresso"
-                              autoFocus
-                            />
+                    {companySaved.map((scn) => {
+                      const isLoaded = loadedScenarioId === scn.id;
+                      return (
+                        <div
+                          key={scn.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition-colors ${
+                            isLoaded
+                              ? 'bg-copper-50/90 border-copper-300'
+                              : 'bg-ivory-200/70 border-sand'
+                          }`}
+                        >
+                          {editingScenarioId === scn.id ? (
+                            <div className="flex items-center gap-1.5 flex-1">
+                              <input
+                                type="text"
+                                value={editingName}
+                                disabled={isScenariosMutating}
+                                onChange={(e) => setEditingName(e.target.value)}
+                                className="flex-1 rounded-lg border border-copper-300 bg-ivory-50 px-2 py-1 text-xs font-semibold text-espresso"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                disabled={isScenariosMutating}
+                                onClick={() => handleRenameConfirm(scn)}
+                                className="rounded-lg bg-sage-soft p-1 text-sage disabled:opacity-50"
+                                title="Confirm rename"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => handleRenameConfirm(scn.id)}
-                              className="rounded-lg bg-sage-soft p-1 text-sage"
-                              title="Confirm rename"
+                              onClick={() => {
+                                setInputs({ ...DEFAULT_SCENARIO_INPUTS, ...scn.inputs });
+                                setActivePreset('custom');
+                                setLoadedScenarioId(scn.id);
+                                const matchedYr = matchYearLabel(scn.year);
+                                if (matchedYr) setSelectedYear(matchedYr);
+                              }}
+                              className="text-left min-w-0 flex-1 group"
                             >
-                              <Check className="h-3.5 w-3.5" />
+                              <p className="font-bold text-espresso group-hover:text-copper-700 truncate">
+                                {scn.name}
+                              </p>
+                              <p className="text-[10.5px] text-taupe">
+                                Base: {scn.year} · Rev {(scn.inputs?.revenueGrowthPct ?? 0) >= 0 ? '+' : ''}
+                                {scn.inputs?.revenueGrowthPct ?? 0}%
+                              </p>
+                            </button>
+                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isAuthenticatedMode && isLoaded && editingScenarioId !== scn.id && (
+                              <button
+                                type="button"
+                                disabled={isScenariosMutating}
+                                onClick={() => handleUpdateLoadedAssumptions(scn)}
+                                className="p-1.5 rounded-lg text-sage hover:bg-sage-soft disabled:opacity-50"
+                                title="Update saved assumptions"
+                              >
+                                <Save className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isScenariosMutating}
+                              onClick={() => {
+                                setEditingScenarioId(scn.id);
+                                setEditingName(scn.name);
+                              }}
+                              className="p-1.5 rounded-lg text-taupe hover:text-copper-700 hover:bg-ivory-50 disabled:opacity-50"
+                              title="Rename scenario"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isScenariosMutating}
+                              onClick={() => handleDeleteScenario(scn)}
+                              className="p-1.5 rounded-lg text-terracotta hover:bg-terracotta-soft disabled:opacity-50"
+                              title="Delete scenario"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setInputs({ ...scn.inputs });
-                              setActivePreset('custom');
-                              if (scn.year && yearLabels.includes(scn.year)) setSelectedYear(scn.year);
-                            }}
-                            className="text-left min-w-0 flex-1 group"
-                          >
-                            <p className="font-bold text-espresso group-hover:text-copper-700 truncate">
-                              {scn.name}
-                            </p>
-                            <p className="text-[10.5px] text-taupe">
-                              Base: {scn.year} · Rev {scn.inputs.revenueGrowthPct >= 0 ? '+' : ''}
-                              {scn.inputs.revenueGrowthPct}%
-                            </p>
-                          </button>
-                        )}
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingScenarioId(scn.id);
-                              setEditingName(scn.name);
-                            }}
-                            className="p-1.5 rounded-lg text-taupe hover:text-copper-700 hover:bg-ivory-50"
-                            title="Rename scenario"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteScenario(scn.id)}
-                            className="p-1.5 rounded-lg text-terracotta hover:bg-terracotta-soft"
-                            title="Delete scenario"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

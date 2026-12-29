@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
   Link2,
+  RefreshCw,
 } from 'lucide-react';
 import { Modal } from '../common/Modal.jsx';
 import { ActionButton, LUXE_EASE } from '../common/MotionPrimitives.jsx';
@@ -31,11 +32,17 @@ export function ThreeStatementEditorModal({
   initialYearRecord = null,
   priorClosingCash = null,
   onSave,
+  persistenceMode = 'demo',
 }) {
   const isEditing = Boolean(initialYearRecord);
   const [tab, setTab] = useState('income');
   const [form, setForm] = useState(() => createEmptyThreeStatementForm());
   const [errors, setErrors] = useState({ income: {}, balance: {}, cashFlow: {} });
+  const [dirty, setDirty] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState(null);
+  const lockRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -56,9 +63,28 @@ export function ThreeStatementEditorModal({
       setForm(createEmptyThreeStatementForm('FY 2026–27'));
     }
     setErrors({ income: {}, balance: {}, cashFlow: {} });
+    setDirty(false);
+    setConfirmDiscard(false);
+    setIsSubmitting(false);
+    setSubmitError(null);
+    lockRef.current = false;
   }, [open, initialYearRecord]);
 
+  const requestClose = () => {
+    if (isSubmitting) return;
+    if (dirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    setDirty(false);
+    onClose?.();
+  };
+
   const updateField = (section, key, val) => {
+    setDirty(true);
+    setConfirmDiscard(false);
+    if (submitError) setSubmitError(null);
     setForm((prev) => ({
       ...prev,
       [section]: { ...prev[section], [key]: val },
@@ -103,8 +129,9 @@ export function ThreeStatementEditorModal({
     }));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (lockRef.current || isSubmitting) return;
     const res = validateThreeStatementEditor(
       form,
       existingYears,
@@ -117,8 +144,21 @@ export function ThreeStatementEditorModal({
       else if (Object.keys(res.errors.cashFlow).length > 0) setTab('cashFlow');
       return;
     }
-    onSave?.(form, initialYearRecord?.year || null);
-    onClose?.();
+
+    lockRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onSave?.(form, initialYearRecord?.year || null);
+      setDirty(false);
+      setConfirmDiscard(false);
+      onClose?.();
+    } catch (err) {
+      setSubmitError(err?.message || 'Unable to save financial statements. Your edits are preserved.');
+    } finally {
+      lockRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const renderFieldInput = (section, def) => {
@@ -155,7 +195,7 @@ export function ThreeStatementEditorModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       title={
         isEditing
           ? `Edit Three Financial Statements — ${initialYearRecord.year}`
@@ -363,12 +403,54 @@ export function ThreeStatementEditorModal({
           </div>
         )}
 
+        {submitError && (
+          <div className="rounded-xl bg-terracotta-soft border border-terracotta-border px-4 py-2.5 text-xs font-semibold text-terracotta flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{submitError}</span>
+          </div>
+        )}
+
+        {confirmDiscard && (
+          <div className="rounded-xl bg-ochre-soft border border-ochre-border px-4 py-2.5 text-xs font-semibold text-ochre flex flex-wrap items-center justify-between gap-2">
+            <span>You have unsaved statement edits. Discard changes and close?</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="rounded-lg border border-sand bg-ivory-50 px-2.5 py-1 text-[11px] font-bold text-espresso"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDirty(false);
+                  setConfirmDiscard(false);
+                  onClose?.();
+                }}
+                className="rounded-lg bg-terracotta px-2.5 py-1 text-[11px] font-bold text-ivory-50"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-ivory-300">
-          <ActionButton variant="secondary" onClick={onClose}>
+          <ActionButton variant="secondary" onClick={requestClose} disabled={isSubmitting}>
             Cancel
           </ActionButton>
-          <ActionButton type="submit">
-            {isEditing ? 'Save 3-Statement Updates' : 'Save Financial Statements'}
+          <ActionButton type="submit" disabled={isSubmitting}>
+            {isSubmitting ? (
+              <>
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                {persistenceMode === 'authenticated' ? 'Saving to PostgreSQL...' : 'Saving...'}
+              </>
+            ) : isEditing ? (
+              'Save 3-Statement Updates'
+            ) : (
+              'Save Financial Statements'
+            )}
           </ActionButton>
         </div>
       </form>
