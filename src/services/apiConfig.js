@@ -17,11 +17,20 @@ function readViteApiBaseUrl() {
 
 /**
  * Validates and normalizes the backend base URL.
+ * Supports "/" (or "same-origin") for Nginx reverse-proxied deployments.
  * Rejects non-HTTP(S) schemes and strips trailing slashes.
  */
 export function resolveApiBaseUrl(candidate = readViteApiBaseUrl()) {
   const raw = typeof candidate === 'string' ? candidate.trim() : '';
   if (!raw) return DEFAULT_API_BASE_URL;
+
+  // Same-origin mode for containerized Nginx reverse proxy (/api/* -> backend:8000)
+  if (raw === '/' || raw.toLowerCase() === 'same-origin') {
+    if (typeof window !== 'undefined' && window.location && window.location.origin) {
+      return window.location.origin;
+    }
+    return DEFAULT_API_BASE_URL;
+  }
 
   try {
     const parsed = new URL(raw);

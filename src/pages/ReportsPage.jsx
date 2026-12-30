@@ -18,7 +18,6 @@ import { DemoDataBadge } from '../components/common/DemoDataBadge.jsx';
 import { ActionButton, LUXE_EASE } from '../components/common/MotionPrimitives.jsx';
 import { ReportPreviewSheet } from '../components/reports/ReportPreviewSheet.jsx';
 import { REPORT_TYPES, buildReportPayload } from '../utils/reports/reportDataBuilder.js';
-import { downloadReportPdf, generateReportPdfDocument } from '../utils/reports/pdfGenerator.js';
 import { loadSavedScenarios } from '../services/scenarioRepository.js';
 
 const TYPE_ICONS = {
@@ -75,7 +74,7 @@ export function ReportsPage({ companies = [], selectedCompany, onSelectCompany }
     }
     setStatus({ state: 'loading', message: 'Composing multi-page A4 PDF report…', filename: '', pageCount: 0 });
     try {
-      await new Promise((res) => setTimeout(res, 220));
+      const { generateReportPdfDocument } = await import('../utils/reports/pdfGenerator.js');
       const { filename, pageCount } = generateReportPdfDocument(payload);
       setGeneratedOnce({ filename, pageCount });
       setStatus({
@@ -98,7 +97,7 @@ export function ReportsPage({ companies = [], selectedCompany, onSelectCompany }
     if (!payload.valid) return;
     setStatus({ state: 'loading', message: 'Preparing PDF download…', filename: '', pageCount: 0 });
     try {
-      await new Promise((res) => setTimeout(res, 150));
+      const { downloadReportPdf } = await import('../utils/reports/pdfGenerator.js');
       const res = downloadReportPdf(payload);
       setGeneratedOnce({ filename: res.filename, pageCount: res.pageCount });
       setStatus({

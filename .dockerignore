@@ -1,0 +1,22 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+
+# Keep backend & secrets strictly out of the frontend Docker build context
+backend/
+.env
+.env.*
+!.env.example
+*.local
+
+# VCS, docs, tests, logs
+.git/
+.gitignore
+docs/
+*.md
+*tests*.mjs
+*.log
+docker-compose*.yml
+Dockerfile
+.dockerignore

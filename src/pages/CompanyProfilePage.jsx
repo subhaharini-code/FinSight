@@ -156,7 +156,7 @@ export function CompanyProfilePage({
                   <a
                     href={formatWebsiteHref(company.website)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-copper-700 hover:text-copper-800 font-semibold"
                   >
                     <Globe className="h-3.5 w-3.5" />

@@ -287,9 +287,20 @@ export function computeNetProfitFromRecord(rec) {
 
 export function formatWebsiteHref(website) {
   if (!website) return '';
-  return website.startsWith('http://') || website.startsWith('https://')
-    ? website
-    : `https://${website}`;
+  const trimmed = String(website).trim();
+  if (!trimmed) return '';
+  // Reject explicit non-HTTP(S) schemes such as javascript:, data:, vbscript:, file:
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return '';
+  }
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
 }
 
 export function makeShortName(name = '') {

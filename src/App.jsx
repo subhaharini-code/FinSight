@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useAuth } from './hooks/useAuth.js';
 import { AppShell } from './components/layout/AppShell.jsx';
@@ -15,15 +15,51 @@ import { CsvImportModal } from './components/companies/CsvImportModal.jsx';
 import { LegacyMigrationModal } from './components/companies/LegacyMigrationModal.jsx';
 import { AuthModal } from './components/auth/AuthModal.jsx';
 import { OverviewPage } from './pages/OverviewPage.jsx';
-import { CompaniesPage } from './pages/CompaniesPage.jsx';
-import { CompanyProfilePage } from './pages/CompanyProfilePage.jsx';
-import { FinancialStatementsPage } from './pages/FinancialStatementsPage.jsx';
-import { RatioAnalysisPage } from './pages/RatioAnalysisPage.jsx';
-import { RiskAnalysisPage } from './pages/RiskAnalysisPage.jsx';
-import { BenchmarkingPage } from './pages/BenchmarkingPage.jsx';
-import { ScenarioSimulatorPage } from './pages/ScenarioSimulatorPage.jsx';
-import { ReportsPage } from './pages/ReportsPage.jsx';
-import { SettingsPage } from './pages/SettingsPage.jsx';
+
+// Route-level code splitting for secondary analytics & management views (Phase 9C)
+const CompaniesPage = lazy(() =>
+  import('./pages/CompaniesPage.jsx').then((m) => ({ default: m.CompaniesPage }))
+);
+const CompanyProfilePage = lazy(() =>
+  import('./pages/CompanyProfilePage.jsx').then((m) => ({ default: m.CompanyProfilePage }))
+);
+const FinancialStatementsPage = lazy(() =>
+  import('./pages/FinancialStatementsPage.jsx').then((m) => ({
+    default: m.FinancialStatementsPage,
+  }))
+);
+const RatioAnalysisPage = lazy(() =>
+  import('./pages/RatioAnalysisPage.jsx').then((m) => ({ default: m.RatioAnalysisPage }))
+);
+const RiskAnalysisPage = lazy(() =>
+  import('./pages/RiskAnalysisPage.jsx').then((m) => ({ default: m.RiskAnalysisPage }))
+);
+const BenchmarkingPage = lazy(() =>
+  import('./pages/BenchmarkingPage.jsx').then((m) => ({ default: m.BenchmarkingPage }))
+);
+const ScenarioSimulatorPage = lazy(() =>
+  import('./pages/ScenarioSimulatorPage.jsx').then((m) => ({ default: m.ScenarioSimulatorPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage.jsx').then((m) => ({ default: m.ReportsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="card-surface rounded-2xl p-8 flex flex-col items-center justify-center gap-3 min-h-[260px] text-center"
+    >
+      <div className="h-8 w-8 rounded-full border-2 border-copper-200 border-t-copper-600 animate-spin motion-reduce:animate-none" />
+      <p className="text-sm font-semibold text-espresso-700">Loading FinSight module…</p>
+      <p className="text-xs text-taupe">Preparing financial workspace &amp; visualizations</p>
+    </div>
+  );
+}
 import {
   applyCompanyUpdate,
   createCompanyRecord,
@@ -1498,7 +1534,7 @@ export default function App() {
     >
       <AnimatePresence mode="wait">
         <PageTransition pageKey={`${activePage}-${activePage === 'company-profile' ? profileCompanyId : ''}`}>
-          {renderPage()}
+          <Suspense fallback={<RouteLoadingFallback />}>{renderPage()}</Suspense>
         </PageTransition>
       </AnimatePresence>
 

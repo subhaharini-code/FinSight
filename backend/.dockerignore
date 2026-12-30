@@ -1,0 +1,27 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local test databases & artifacts
+*.db
+*.sqlite
+*.sqlite3
+tests/
+
+# VCS & editor files
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+*.log

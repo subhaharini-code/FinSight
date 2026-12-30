@@ -7,8 +7,10 @@ from functools import lru_cache
 from typing import List, Optional
 from urllib.parse import quote_plus
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_DEFAULT_JWT_SECRET = "dev-only-change-me-in-env-use-64-char-random-hex"
 
 
 class Settings(BaseSettings):
@@ -41,7 +43,7 @@ class Settings(BaseSettings):
     db_pool_recycle: int = Field(default=1800, ge=60)
 
     # Security / JWT (must be provided via .env in production)
-    jwt_secret_key: str = Field(default="dev-only-change-me-in-env-use-64-char-random-hex")
+    jwt_secret_key: str = Field(default=_DEV_DEFAULT_JWT_SECRET)
     jwt_algorithm: str = Field(default="HS256")
     jwt_access_token_expire_minutes: int = Field(default=60, ge=5, le=10080)
 
@@ -54,6 +56,26 @@ class Settings(BaseSettings):
         if isinstance(v, str) and not v.strip():
             return None
         return v
+
+    @model_validator(mode="after")
+    def _enforce_production_security(self) -> "Settings":
+        """Fail fast at startup if insecure defaults are active in production."""
+        if self.environment.strip().lower() == "production":
+            if self.debug:
+                raise ValueError("DEBUG must be False when ENVIRONMENT=production.")
+            secret = (self.jwt_secret_key or "").strip()
+            if (
+                not secret
+                or secret == _DEV_DEFAULT_JWT_SECRET
+                or "replace_with" in secret.lower()
+                or len(secret) < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be a unique secret of at least 32 characters in production."
+                )
+            if "*" in self.cors_origin_list:
+                raise ValueError("Wildcard CORS origins ('*') are forbidden when ENVIRONMENT=production.")
+        return self
 
     @property
     def cors_origin_list(self) -> List[str]:

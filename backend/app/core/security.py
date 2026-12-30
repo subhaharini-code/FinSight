@@ -52,13 +52,18 @@ def create_access_token(
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.jwt_access_token_expire_minutes)
     )
-    payload: Dict[str, Any] = {
-        "sub": str(subject),
-        "exp": expire,
-        "iat": datetime.now(timezone.utc),
-    }
+    payload: Dict[str, Any] = {}
     if extra_claims:
         payload.update(extra_claims)
+    # Lock standard security claims so extra_claims cannot spoof subject, expiry, or token type
+    payload.update(
+        {
+            "sub": str(subject),
+            "exp": expire,
+            "iat": datetime.now(timezone.utc),
+            "type": "access",
+        }
+    )
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
@@ -69,6 +74,7 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         token,
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
+        options={"require": ["exp", "sub"]},
     )
 
 
@@ -100,6 +106,13 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication token.",
+            headers=headers,
+        )
+
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication token type.",
             headers=headers,
         )
 
